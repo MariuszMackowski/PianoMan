@@ -420,13 +420,15 @@ function bindCatalog() {
 const PHONE_QUERY = window.matchMedia("(max-width: 760px), (max-height: 500px)");  // same as style.css
 const isPhone = () => PHONE_QUERY.matches;
 const PX_PER_STAFF = 100;  // rough height of one staff incl. ledger-line room, at zoom 1
+const PX_PER_NAME_ROW = 35; // extra room for the note names under each staff
 
 /** Desktop: page layout. Phone: one horizontal line scaled to the height left between tiles and keyboard. */
 function osmdZoom() {
   if (!isPhone()) return 1.0;
   const staves = (osmd.Sheet && osmd.Sheet.Staves && osmd.Sheet.Staves.length) || 1;
   const height = $("sheet-wrap").clientHeight - 16;
-  return Math.min(1.1, Math.max(0.45, height / (staves * PX_PER_STAFF + 30)));
+  const perStaff = PX_PER_STAFF + (showNoteNames ? PX_PER_NAME_ROW : 0);
+  return Math.min(1.1, Math.max(0.45, height / (staves * perStaff + 30)));
 }
 
 let loadToken = 0;
@@ -434,6 +436,7 @@ let loadToken = 0;
 function showSheetMessage(text) {
   $("sheet").innerHTML = "";
   $("measure-layer").innerHTML = "";
+  $("name-layer").innerHTML = "";
   $("sheet-empty").textContent = text;
   $("sheet-empty").hidden = false;
 }
@@ -443,6 +446,7 @@ async function loadScore(s) {
   loadedSongId = s ? s.id : null;
   selectionAnchor = null;
   $("measure-layer").innerHTML = "";
+  $("name-layer").innerHTML = "";
   if (!s) { showSheetMessage("Wybierz albo wgraj utwór (MusicXML)."); return; }
   $("sheet-empty").hidden = true;
   if (!osmd) {
@@ -476,7 +480,7 @@ function renderScore() {
   const phone = isPhone();
   osmd.setOptions({ renderSingleHorizontalStaffline: phone, drawTitle: !phone, drawComposer: !phone });
   osmd.zoom = osmdZoom();
-  osmd.render();
+  layoutWithNames(1);
   buildMeasureLayer();
   buildNoteIndex();
   repaintMarks();
@@ -618,6 +622,112 @@ function buildNoteIndex() {
         }
       }
     }
+  });
+}
+
+// --- note names under the staff ---------------------------------------------------
+
+const NAME_LINE_UNITS = 1.4;  // OSMD units one line of names takes (13px font at 10px per unit)
+const STEP_NAMES = { 0: "C", 2: "D", 4: "E", 5: "F", 7: "G", 9: "A", 11: "H" };  // Polish: H, not B
+const ALTER_SIGNS = { 1: "♯", 2: "𝄪", "-1": "♭", "-2": "𝄫" };
+let showNoteNames = localStorage.getItem("noteNames") === "1";
+
+/** Name of the written note in Polish usage: B natural is H, B flat is B; other flats/sharps get a sign. */
+function writtenNoteName(sourceNote) {
+  const step = sourceNote.Pitch.FundamentalNote;  // semitone of the letter: C=0 … B=11
+  let alter = (((sourceNote.halfTone - step) % 12) + 12) % 12;
+  if (alter > 6) alter -= 12;
+  if (step === 11 && alter === -1) return "B";
+  if (alter !== 0 && !ALTER_SIGNS[alter]) return `${STEP_NAMES[step] || "?"}?`;  // quarter tones etc.: don't pretend
+  return (STEP_NAMES[step] || "?") + (ALTER_SIGNS[alter] || "");
+}
+
+function isTieContinuation(sourceNote) {
+  const tie = sourceNote.NoteTie;
+  return !!tie && tie.StartNote !== sourceNote;
+}
+
+/** Top of the name row for one staff line: under its lowest drawn element (ledger notes, stems, beams). */
+function nameRowTop(staffLine, offY, scale) {
+  const y = staffLine.PositionAndShape.AbsolutePosition.y;
+  let lowest = STAFF_HEIGHT;
+  try {
+    for (const v of staffLine.BottomLine || []) if (Number.isFinite(v)) lowest = Math.max(lowest, v);
+  } catch (e) { /* no skyline: just below the staff */ }
+  return offY + (y + lowest + 0.5) * scale;
+}
+
+/** Render the score; with names on, staves and systems get room for the tallest name stack. */
+function layoutWithNames(lines) {
+  const gap = showNoteNames ? lines * NAME_LINE_UNITS + 1.5 : 1;  // 1 = OSMD's compact default
+  osmd.EngravingRules.MinSkyBottomDistBetweenStaves = gap;
+  osmd.EngravingRules.MinSkyBottomDistBetweenSystems = gap;
+  osmd.render();
+  const needed = drawNoteNames();
+  if (needed > lines) layoutWithNames(needed);  // chords taller than one line: once more, with room
+}
+
+/** Label every struck note below its staff; a chord gets one stacked label, highest note on top.
+ *  Returns the most lines any label has. */
+function drawNoteNames() {
+  const layer = $("name-layer");
+  layer.innerHTML = "";
+  if (!showNoteNames || !osmd || !osmd.GraphicSheet) return 0;
+  const wrapEl = $("sheet-wrap");
+  const wrap = wrapEl.getBoundingClientRect();
+  const svg = $("sheet").querySelector("svg");
+  if (!svg) return 0;
+  const offY = svg.getBoundingClientRect().top - wrap.top + wrapEl.scrollTop;
+  const scale = OSMD_UNIT_PX * osmd.zoom;
+  const fontSize = Math.max(9, Math.round(13 * osmd.zoom));
+  let maxLines = 1;
+  const tops = new Map();  // staff line -> top of its name row
+  for (const staves of osmd.GraphicSheet.MeasureList) {
+    for (const gm of staves) {
+      if (!gm) continue;
+      if (!tops.has(gm.ParentStaffLine)) tops.set(gm.ParentStaffLine, nameRowTop(gm.ParentStaffLine, offY, scale));
+      for (const se of gm.staffEntries) {  // one staff entry = everything struck at one moment on this staff
+        const notes = [];
+        let xSum = 0;
+        for (const gve of se.graphicalVoiceEntries) {
+          for (const gn of gve.notes) {
+            const sn = gn.sourceNote;
+            if (!sn || sn.isRest() || sn.halfTone === undefined || isTieContinuation(sn)) continue;
+            let heads = [];
+            try { heads = gn.getNoteheadSVGs() || []; } catch (e) { /* not drawn */ }
+            if (!heads.length) continue;
+            const box = heads[0].getBoundingClientRect();
+            xSum += box.left + box.width / 2 - wrap.left + wrapEl.scrollLeft;
+            notes.push({ halfTone: sn.halfTone, name: writtenNoteName(sn) });
+          }
+        }
+        if (!notes.length) continue;
+        // one line per key to press: an octave reads "C" over "C", a unison of two voices once
+        const lines = [...new Map(notes.map((n) => [n.halfTone, n])).values()]
+          .sort((a, b) => b.halfTone - a.halfTone).map((n) => n.name);
+        const label = document.createElement("div");
+        label.className = "note-name";
+        label.style.left = `${xSum / notes.length}px`;
+        label.style.top = `${tops.get(gm.ParentStaffLine)}px`;
+        label.style.fontSize = `${fontSize}px`;
+        label.textContent = lines.join("\n");
+        layer.appendChild(label);
+        maxLines = Math.max(maxLines, lines.length);
+      }
+    }
+  }
+  return maxLines;
+}
+
+function bindNoteNames() {
+  const box = $("note-names");
+  box.checked = showNoteNames;
+  document.body.classList.toggle("note-names", showNoteNames);
+  box.addEventListener("change", () => {
+    showNoteNames = box.checked;
+    localStorage.setItem("noteNames", showNoteNames ? "1" : "0");
+    document.body.classList.toggle("note-names", showNoteNames);
+    renderScore();  // spacing between staves changes too
   });
 }
 
@@ -1009,5 +1119,6 @@ bindSheet();
 bindPractice();
 bindTiles();
 bindCatalog();
+bindNoteNames();
 renderBeatDots(4);
 connect();

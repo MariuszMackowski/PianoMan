@@ -124,6 +124,12 @@ button:disabled { opacity: .4; cursor: default; }
 .selection-bar button { background: #fff; color: #222; border-color: #ccc; padding: 4px 10px; }
 .sheet-wrap { position: relative; min-height: 160px; overflow-x: auto; }
 #measure-layer { position: absolute; inset: 0; pointer-events: none; }
+#name-layer { position: absolute; inset: 0; pointer-events: none; }
+.note-name {
+  position: absolute; transform: translateX(-50%); white-space: pre; text-align: center;
+  font-weight: 700; line-height: 1.05; color: #1f5fbf; font-family: system-ui, sans-serif;
+}
+body.note-names #sheet { padding-bottom: 36px; }  /* room for the names under the last staff */
 .measure-box { position: absolute; pointer-events: auto; cursor: pointer; border-radius: 4px; }
 .measure-box:hover { background: rgba(79, 156, 249, .08); }
 .measure-box.selected { background: rgba(79, 156, 249, .18); outline: 2px solid rgba(79, 156, 249, .5); }
@@ -220,7 +226,7 @@ label.check { display: flex; align-items: center; gap: 6px; }
   .sheet-panel { flex: 1; min-height: 0; display: flex; flex-direction: column; margin: 4px 8px 6px; }
   .selection-bar { display: none; }  /* its text and clear button live in the tile status row */
   .tile-status { align-items: center; }
-  .mini-clear { padding: 2px 8px; font-size: 12px; min-width: 0; margin-left: auto; }
+  .mini-clear { padding: 2px 8px; font-size: 12px; min-width: 0; margin-left: auto; white-space: nowrap; }
   .mini-clear[hidden] { display: none; }
   #m-clear:not([hidden]) + #m-listen { margin-left: 4px; }
   .sheet-wrap { flex: 1; min-height: 0; overflow: auto; display: flex; align-items: center; }
