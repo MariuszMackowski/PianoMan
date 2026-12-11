@@ -63,8 +63,8 @@
       <div class="row">
         <select id="song-select" class="grow-input"><option value="">— wybierz —</option></select>
         <button id="song-catalog">Katalog</button>
-        <label class="button" title="Wgraj MusicXML (.mxl, .musicxml, .xml)">
-          Wgraj<input id="upload" type="file" accept=".mxl,.musicxml,.xml" hidden>
+        <label class="button upload-label" title="Wgraj MusicXML albo PDF / zdjęcie nut">
+          <span class="upload-text">Wgraj</span><input id="upload" type="file" accept=".mxl,.musicxml,.xml,.pdf,.png,.jpg,.jpeg,.tif,.tiff,image/jpeg,image/png" hidden>
         </label>
         <button id="song-delete" title="Usuń utwór z biblioteki">Usuń</button>
       </div>
@@ -150,8 +150,8 @@
   <section class="catalog" id="catalog" hidden>
     <div class="cat-head">
       <h2>Katalog</h2>
-      <label class="button cat-upload" id="cat-upload" title="Wgraj MusicXML (.mxl, .musicxml, .xml)">
-        + Wgraj<input id="cat-upload-input" type="file" accept=".mxl,.musicxml,.xml" hidden>
+      <label class="button cat-upload upload-label" id="cat-upload" title="Wgraj MusicXML albo PDF / zdjęcie nut">
+        <span class="upload-text">+ Wgraj</span><input id="cat-upload-input" type="file" accept=".mxl,.musicxml,.xml,.pdf,.png,.jpg,.jpeg,.tif,.tiff,image/jpeg,image/png" hidden>
       </label>
       <button id="catalog-close" aria-label="Zamknij">✕</button>
     </div>

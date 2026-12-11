@@ -151,7 +151,7 @@ def listing(entries, store, history_path):
             "composer": song.get("composer") or "", "category": "Moje", "group": "Moje",
             "level": song.get("level"), "hands": None, "measures": song["measures"],
             "tempo": song.get("tempo"), "beats": song["beats"], "beat_type": song["beat_type"],
-            "progress": progress.get(song["id"]),
+            "progress": progress.get(song["id"]), "source": song.get("source", "upload"),
         })
     ranked = [i for i in items if i["level"]]
     return {"items": items, "categories": CATEGORY_ORDER + ["Moje"], "recommended": recommend(ranked)}

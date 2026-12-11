@@ -12,5 +12,15 @@ services:
       - ./data:/data                  # uploaded songs
       - ./bridge:/bridge:ro           # lets the server tests import bridge.py
       - /etc/localtime:/etc/localtime:ro  # local time in the practice history
+    environment:
+      OMR_URL: http://omr:8080        # PDF / picture import
+    user: "${UID:-1000}:${GID:-1000}"
+    restart: unless-stopped
+
+  omr:
+    build: ./omr                      # Audiveris: sheet music PDFs and pictures -> MusicXML
+    platform: linux/amd64             # Audiveris is packaged for x86_64 Linux only
+    environment:
+      HOME: /tmp                      # Audiveris keeps its settings under $HOME
     user: "${UID:-1000}:${GID:-1000}"
     restart: unless-stopped

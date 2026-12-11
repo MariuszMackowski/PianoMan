@@ -175,24 +175,47 @@ function renderSongList() {
 function renderSongMeta() {
   if (!song) { $("song-meta").textContent = ""; return; }
   const tempo = song.tempo ? `♩ = ${Math.round(song.tempo)}` : "tempo nieznane";
-  $("song-meta").textContent = `${song.beats}/${song.beat_type} · ${tempo} · ${song.measures} taktów`;
+  const omr = song.source === "omr" ? " · rozpoznane z pliku, sprawdź uchem" : "";
+  $("song-meta").textContent = `${song.beats}/${song.beat_type} · ${tempo} · ${song.measures} taktów${omr}`;
+}
+
+const SCAN_FILE = /\.(pdf|png|jpe?g|tiff?|bmp)$/i;
+
+/** Show progress on every upload button; PDFs and pictures take a while to recognise. */
+function setUploadBusy(text) {
+  document.querySelectorAll(".upload-label").forEach((label) => {
+    const span = label.querySelector(".upload-text");
+    span.dataset.idle ??= span.textContent;
+    span.textContent = text || span.dataset.idle;
+    label.classList.toggle("busy", !!text);
+  });
 }
 
 async function uploadSong(file) {
+  const scan = SCAN_FILE.test(file.name) || file.type.startsWith("image/");
+  setUploadBusy(scan ? "Rozpoznaję nuty…" : "Wgrywam…");
   let res;
   try {
     res = await fetch(`/api/songs?filename=${encodeURIComponent(file.name)}`, { method: "POST", body: file });
   } catch (e) {
     alert(`Nie udało się wgrać: ${e.message}`);
     return;
+  } finally {
+    setUploadBusy(null);
   }
   if (!res.ok) {
     const err = await res.json().catch(() => ({}));
-    alert(`Nie udało się wgrać: ${err.detail || res.status}`);
+    alert(`Nie udało się wgrać: ${translateError(err.detail || String(res.status))}`);
     return;
   }
   const created = await res.json();
   send({ type: "select_song", id: created.id });
+  if (scan) {
+    const more = created.movements > 1
+      ? ` W pliku było ${created.movements} utworów; zapisałem pierwszy. Pozostałe wgraj jako osobne pliki.` : "";
+    alert("Nuty rozpoznane z pliku. Rozpoznawanie bywa niedokładne: przesłuchaj utwór przyciskiem „Posłuchaj”, "
+      + `zanim zaczniesz ćwiczyć.${more}`);
+  }
   return true;
 }
 
@@ -301,7 +324,8 @@ function catalogCard(item, recommended) {
   card.className = "cat-card";
   card.classList.toggle("current", !!song && song.id === item.song_id);
   card.classList.toggle("recommended", recommended);
-  const sub = [item.composer, item.category === "Ćwiczenia" ? null : item.group !== item.category ? item.group : null]
+  const sub = [item.composer, item.source === "omr" ? "rozpoznane z pliku" : null,
+    item.category === "Ćwiczenia" ? null : item.group !== item.category ? item.group : null]
     .filter(Boolean).join(" · ");
   const hands = item.hands ? HANDS_PL[item.hands] : null;
   card.innerHTML = `<button class="cat-open">
@@ -943,6 +967,14 @@ const ERRORS_PL = {
   "could not reach the RPi bridge": "Nie udało się połączyć z RPi.",
   "no song selected": "Najpierw wybierz utwór.",
   "unknown catalog entry": "Nie ma takiej pozycji w katalogu.",
+  "no music was recognised in this file": "Nie udało się rozpoznać nut w tym pliku.",
+  "recognition took too long": "Rozpoznawanie trwało za długo.",
+  "the recognition service is not reachable": "Usługa rozpoznawania nut nie działa.",
+  "PDF import is not set up on this server": "Import PDF nie jest skonfigurowany na serwerze.",
+  "file too large": "Plik jest za duży.",
+  "unsupported picture format": "Ten format zdjęcia nie jest obsługiwany. Zapisz je jako JPG albo PNG.",
+  "the recognition service is busy": "Rozpoznawanie jest zajęte innym plikiem. Spróbuj za chwilę.",
+  "recognition failed": "Rozpoznawanie nie powiodło się.",
   "hands must be one of ['both', 'left', 'right']": "Nieznany wybór ręki.",
 };
 const translateError = (m) => ERRORS_PL[m] || m;

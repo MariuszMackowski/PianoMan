@@ -39,15 +39,20 @@ class SongStore:
             return None
         return self.dir / f"{song_id}.musicxml"
 
-    def add(self, data: bytes, filename: str):
-        """Store an uploaded .musicxml/.xml/.mxl file; raises ScoreError for unreadable files."""
+    def add(self, data: bytes, filename: str, source="upload"):
+        """Store an uploaded .musicxml/.xml/.mxl file; raises ScoreError for unreadable files.
+
+        ``source`` is "omr" when the MusicXML was recognised from a PDF or picture.
+        """
         if len(data) > MAX_UPLOAD_BYTES:
             raise ValueError("file too large")
         xml = unpack(data)
-        stem = re.sub(r"\.(mxl|musicxml|xml)$", "", Path(filename).name, flags=re.I) or "song"
+        stem = re.sub(r"\.(mxl|musicxml|xml|pdf|png|jpe?g|tiff?|bmp)$", "", Path(filename).name, flags=re.I) or "song"
         meta = parse_meta(xml, fallback_title=stem)
+        if source == "omr":
+            meta.update(_trust_omr_text(meta, stem))
         song_id = secrets.token_hex(4)
-        self._write(song_id, xml, {"filename": Path(filename).name, "selection": None,
+        self._write(song_id, xml, {"filename": Path(filename).name, "selection": None, "source": source,
                                    "level": _level(xml, meta.get("tempo")), **meta})
         return self.songs[song_id]
 
@@ -113,6 +118,13 @@ class SongStore:
         song["selection"] = selection
         self._save_index()
         return song
+
+
+def _trust_omr_text(meta, stem):
+    """Text read off a page by OCR is often garbled ("rados’ci", tempo 9 for 90): the file name
+    is a safer title, and an implausible tempo is dropped so the metronome keeps its own."""
+    tempo = meta.get("tempo")
+    return {"title": stem, "composer": None, "tempo": tempo if tempo and 30 <= tempo <= 240 else None}
 
 
 def _level(xml, tempo):

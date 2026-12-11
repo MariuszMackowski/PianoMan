@@ -292,3 +292,4 @@ label.check { display: flex; align-items: center; gap: 6px; }
   .cat-head { padding: 8px 12px 4px; }
   .cat-filters, .cat-body { padding-left: 12px; padding-right: 12px; }
 }
+.upload-label.busy { pointer-events: none; opacity: .7; }

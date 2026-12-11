@@ -23,6 +23,11 @@ The UI is in Polish.
 
 - **Live scoring** of what you play against a MusicXML score (`.mxl`, `.musicxml`, `.xml`,
   e.g. exported from MuseScore).
+- **PDF and photo import:** upload a PDF (scanned or exported from a notation program) or a
+  picture of sheet music, and [Audiveris](https://github.com/Audiveris/audiveris) turns it into
+  MusicXML. Recognition is not perfect, so listen to the result before practising it.
+- **Posłuchaj (listen):** the Pi's synth plays the selected bars at the metronome tempo, with
+  the current bar highlighted.
 - **Two practice modes:**
   - *w tempie* (timed): a one-bar count-in from the metronome, then each key press is matched
     by pitch and timing. The rhythm tolerance is adjustable from 30 to 400 ms.
@@ -60,6 +65,8 @@ MIDI keyboard ──USB──> Raspberry Pi ─┬─> FluidSynth (makes the pia
   clock, and plays the metronome on the synth.
 - `server/` is a FastAPI app. It parses the MusicXML, scores the notes you play
   (`app/exercise.py`, `app/wait_exercise.py`) and pushes the results to browsers over WebSocket.
+- `omr/` is a small HTTP service around Audiveris, in its own container. The server sends it
+  PDFs and pictures and gets MusicXML back.
 - `server/static/` is a plain HTML and JavaScript frontend. The score is drawn by
   [OpenSheetMusicDisplay](https://opensheetmusicdisplay.org/), which is vendored under its BSD-3
   licence.
@@ -78,6 +85,11 @@ docker compose up -d --build
 
 The UI is served on port `8090` (`WEB_PORT`). The Pi bridge connects on port `8765`
 (`BRIDGE_PORT`). Uploaded songs and the practice history go to `./data`.
+
+This also builds the `omr` container for PDF import. The build downloads Audiveris (about
+200 MB) and Tesseract language data from GitHub. Recognising a page takes 10–30 seconds.
+Audiveris is packaged for x86_64 only: on an ARM machine the container runs under emulation
+(slowly) or can be removed from `docker-compose.yml`, which only turns PDF import off.
 
 Both ports are open to the whole network with no authentication, so run the server only on a
 network you trust.
@@ -143,17 +155,13 @@ The tests cover MusicXML parsing (chords, voices, ties, pickup measures), timed 
 scoring, the hub's message routing, the catalog notation and listing, and the bridge's MIDI
 parsing.
 
-## Planned
-
-- More pieces in the catalog.
-- PDF import: printed scans, digital PDFs and phone photos turned into MusicXML with
-  [Audiveris](https://github.com/Audiveris/audiveris) (optical music recognition).
-- "Posłuchaj" (listen): play a score through the Pi's synth to check it by ear.
-
 ## Limitations
 
 - Only the moment you press a key is scored, not how long you hold it.
 - Repeats are played straight through as written, and only the first tempo marking is used.
 - Using the keyboard's octave shift makes every note count as wrong.
+- PDF import works best on clean printed or exported scores. Photos, handwriting, dense
+  piano writing and text read by OCR (titles, tempo) often come out wrong, so the title is
+  taken from the file name. A page with no music on it makes recognition take a second pass.
 - The catalog pieces are short, simplified arrangements typed in by hand. Their rhythm is checked
   automatically, but a wrong pitch can slip through.

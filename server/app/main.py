@@ -12,7 +12,8 @@ from fastapi.staticfiles import StaticFiles
 from .catalog import listing, load_catalog
 from .hub import Hub
 from .musicxml import ScoreError
-from .songs import MAX_UPLOAD_BYTES, SongStore
+from .omr import MAX_SCAN_BYTES, is_scan, recognise
+from .songs import SongStore
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
 log = logging.getLogger("pianoman")
@@ -57,21 +58,29 @@ async def browser_socket(ws: WebSocket):
 
 @app.post("/api/songs")
 async def upload_song(request: Request, filename: str):
-    """Raw-body upload (the browser sends the file as-is) to avoid a multipart dependency."""
-    if int(request.headers.get("content-length") or 0) > MAX_UPLOAD_BYTES:
+    """Raw-body upload (the browser sends the file as-is) to avoid a multipart dependency.
+
+    MusicXML is stored directly; a PDF or a picture is first read by the OMR service.
+    """
+    if int(request.headers.get("content-length") or 0) > MAX_SCAN_BYTES:
         raise HTTPException(413, "file too large")
     data = bytearray()
     async for chunk in request.stream():
         data += chunk
-        if len(data) > MAX_UPLOAD_BYTES:
+        if len(data) > MAX_SCAN_BYTES:
             raise HTTPException(413, "file too large")
     data = bytes(data)
+    movements = None
     try:
-        song = store.add(data, filename)
+        if is_scan(data, filename):
+            mxl, movements = await recognise(data, filename)
+            song = store.add(mxl, filename, source="omr")
+        else:
+            song = store.add(data, filename)
     except (ScoreError, ValueError) as exc:
-        raise HTTPException(400, str(exc)) from exc
+        raise HTTPException(413 if str(exc) == "file too large" else 400, str(exc)) from exc
     await hub.songs_changed()
-    return song
+    return {**song, "movements": movements}  # a PDF may hold several pieces; only the first is kept
 
 
 @app.get("/api/catalog")
