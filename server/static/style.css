@@ -148,6 +148,11 @@ label.check { display: flex; align-items: center; gap: 6px; }
 .pass-result .bad { color: var(--bad); }
 .pass-history { margin: 8px 0 0; padding-left: 20px; color: var(--muted); font-size: 12px; max-height: 120px; overflow-y: auto; }
 .measure-box.current { background: rgba(242, 181, 68, .16); }
+#play-line {
+  position: absolute; left: 0; top: 0; width: 3px; margin-left: -1px; border-radius: 2px; pointer-events: none;
+  background: var(--press); box-shadow: 0 0 6px rgba(242, 181, 68, .8); will-change: transform;
+}
+#play-line[hidden] { display: none; }
 #sheet .res-ok, #sheet .res-ok * { fill: #2da44e !important; stroke: #2da44e !important; }
 #sheet .res-early, #sheet .res-early *, #sheet .res-late, #sheet .res-late * { fill: #d9822b !important; stroke: #d9822b !important; }
 #sheet .res-wrong, #sheet .res-wrong *, #sheet .res-missed, #sheet .res-missed * { fill: #d1242f !important; stroke: #d1242f !important; }

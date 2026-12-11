@@ -158,7 +158,8 @@ class Practice:
             self.waiting_for_downbeat = False
         position = ex.position(float(event["t"])) if ex.started else None
         if position:
-            event["pass"], event["measure"] = position
+            event["pass"], event["measure"], event["offset"] = position
+            event["qs"] = ex.qs  # with the offset, lets the page move a play line between ticks
         event["phase"] = self.phase()
 
     def on_note(self, event):

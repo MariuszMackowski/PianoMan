@@ -611,6 +611,11 @@ function buildMeasureLayer() {
     box.addEventListener("click", () => onMeasureTap(index));
     layer.appendChild(box);
   });
+  const line = document.createElement("div");
+  line.id = "play-line";
+  line.hidden = true;
+  layer.appendChild(line);
+  buildTimeMaps(offX, offY, scale);
   renderSelection();
 }
 
@@ -952,6 +957,7 @@ function applyPractice(p, songChanged) {
     clearMarks();
     shownPass = p.pass || 0;
     if (p.phase === "off") setCurrentMeasure(null);
+    stopPlayLine();
   }
   renderModeControls();
   for (const [id, result] of Object.entries(p.marks || {})) {
@@ -1026,7 +1032,97 @@ function onTick(msg) {
   if (msg.phase) practice.phase = msg.phase;
   if (msg.pass != null) showPass(msg.pass);
   if (msg.measure != null) setCurrentMeasure(msg.measure);
+  if (msg.measure != null && msg.offset != null && msg.qs) {
+    const beatQ = msg.bpm ? 60 / msg.bpm / msg.qs : 1;
+    playAnchor = { measure: msg.measure, offset: msg.offset, qs: msg.qs, beatQ, at: performance.now() };
+    startPlayLine();
+  } else {
+    stopPlayLine();
+  }
   renderPracticeStatus();
+}
+
+// --- play line: where in the bar the metronome is, moved smoothly between ticks -------------
+
+const PLAY_LINE_MAX_COAST_BEATS = 1.5;  // ticks stopped coming (bridge gone): hide the line
+let playAnchor = null;  // last tick: measure, quarters into it, seconds per quarter, beat in quarters, local time
+let measureTimeMaps = [];  // per measure: {top, height, points: [[quarters, x px], …]} sorted
+let playLineFrame = null;
+
+/** Note spacing isn't proportional to time, so map time to x through the measure's own note positions. */
+function buildTimeMaps(offX, offY, scale) {
+  measureTimeMaps = [];
+  osmd.GraphicSheet.MeasureList.forEach((staves, index) => {
+    const present = staves.filter(Boolean);
+    if (!present.length) return;
+    const first = present[0];
+    const box = first.PositionAndShape;
+    const left = offX + (box.AbsolutePosition.x + box.BorderLeft) * scale;
+    const right = offX + (box.AbsolutePosition.x + box.BorderRight) * scale;
+    const xs = new Map();
+    for (const gm of present) {
+      for (const se of gm.staffEntries) {
+        // grace notes share their main note's time but sit left of it
+        if (se.graphicalVoiceEntries.every((g) => g.parentVoiceEntry && g.parentVoiceEntry.IsGrace)) continue;
+        const q = se.relInMeasureTimestamp.RealValue * 4;
+        const x = offX + se.PositionAndShape.AbsolutePosition.x * scale;
+        if (!xs.has(q) || x < xs.get(q)) xs.set(q, x);
+      }
+    }
+    const length = first.parentSourceMeasure.Duration.RealValue * 4;
+    const points = [...xs.entries()].sort((a, b) => a[0] - b[0]);
+    if (!points.length || points[0][0] > 0) points.unshift([0, points.length ? Math.min(points[0][1], left + 12 * scale) : left]);
+    points.push([length, right]);
+    const top = offY + (box.AbsolutePosition.y - STAFF_MARGIN) * scale;
+    const last = present[present.length - 1].PositionAndShape;
+    const bottom = offY + (last.AbsolutePosition.y + STAFF_HEIGHT + STAFF_MARGIN) * scale;
+    measureTimeMaps[index] = { top, height: bottom - top, length, points };
+  });
+}
+
+function timeToX(points, q) {
+  q = Math.max(0, q);
+  for (let i = 1; i < points.length; i++) {
+    const [q0, x0] = points[i - 1], [q1, x1] = points[i];
+    if (q <= q1) return q1 > q0 ? x0 + ((q - q0) / (q1 - q0)) * (x1 - x0) : x1;
+  }
+  return points[points.length - 1][1];
+}
+
+function startPlayLine() {
+  if (playLineFrame == null) playLineFrame = requestAnimationFrame(drawPlayLine);
+}
+
+function stopPlayLine() {
+  playAnchor = null;
+  const line = $("play-line");
+  if (line) line.hidden = true;
+}
+
+function drawPlayLine() {
+  playLineFrame = null;
+  const line = $("play-line");
+  // a tick only carries a measure once the count-in is over, so the anchor alone says "running"
+  const timed = practiceActive() && practice.settings && practice.settings.mode !== "wait";
+  const coast = playAnchor ? (performance.now() - playAnchor.at) / 1000 / playAnchor.qs : 0;
+  if (!playAnchor || !line || !timed || coast > PLAY_LINE_MAX_COAST_BEATS * playAnchor.beatQ) {
+    stopPlayLine();
+    return;
+  }
+  let measure = playAnchor.measure;
+  let q = playAnchor.offset + coast;
+  const sel = song && song.selection;
+  const lastMeasure = sel ? sel.end : measureTimeMaps.length - 1;
+  while (measureTimeMaps[measure] && q >= measureTimeMaps[measure].length && measure < lastMeasure) {
+    q -= measureTimeMaps[measure].length;  // the next tick hasn't come yet: carry on into the next bar
+    measure += 1;
+  }
+  const map = measureTimeMaps[measure];
+  if (!map) { line.hidden = true; return; }
+  line.hidden = q < 0;  // the beats of a pickup bar before its first note
+  line.style.height = `${map.height}px`;
+  line.style.transform = `translate(${timeToX(map.points, Math.min(q, map.length))}px, ${map.top}px)`;
+  playLineFrame = requestAnimationFrame(drawPlayLine);
 }
 
 function onPassDone(msg) {

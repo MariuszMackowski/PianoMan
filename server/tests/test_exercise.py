@@ -89,9 +89,16 @@ def test_position_reports_measure_and_none_during_count_in():
     ex = Exercise(SCORE, 0, 1, QS, tolerance=0.1)
     ex.begin(10.0)
     assert ex.position(11.0) is None
-    assert ex.position(12.1) == (0, 0)
-    assert ex.position(14.1) == (0, 1)
-    assert ex.position(16.1) == (1, 0)
+    assert ex.position(12.1)[:2] == (0, 0)
+    assert ex.position(14.1)[:2] == (0, 1)
+    assert ex.position(16.1)[:2] == (1, 0)
+
+
+def test_position_reports_quarters_into_the_measure():
+    ex = Exercise(SCORE, 0, 1, QS, tolerance=0.1)
+    ex.begin(10.0)
+    assert ex.position(13.0)[2] == pytest.approx(2.0)
+    assert ex.position(14.5)[2] == pytest.approx(1.0)
 
 
 def test_tied_note_counts_only_at_selection_start():

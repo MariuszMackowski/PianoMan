@@ -104,7 +104,8 @@ class Exercise:
         return self.t0 + (number + 1) * self.period - self.pickup_shift * self.qs
 
     def position(self, t):
-        """(pass number, measure index) at time t, or None during the count-in / after the end."""
+        """(pass number, measure index, quarters into that measure) at time t,
+        or None during the count-in / after the end."""
         if not self.started or t < self.t0 - self.pickup_shift * self.qs:
             return None
         number = int((t - self.t0 + self.pickup_shift * self.qs) // self.period)
@@ -115,7 +116,7 @@ class Exercise:
         for i in range(self.start_measure, self.end_measure + 1):
             if self.measure_starts[i] <= q:
                 measure = i
-        return number, measure
+        return number, measure, q - self.measure_starts[measure]
 
     def _pass(self, number):
         if number not in self.passes:
