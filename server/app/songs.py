@@ -17,11 +17,23 @@ class SongStore:
         self.dir.mkdir(parents=True, exist_ok=True)
         self.index_path = self.dir / "songs.json"
         self.songs = self._load_index()
+        self._tidy_file_name_titles()
 
     def _load_index(self):
         if self.index_path.exists():
             return json.loads(self.index_path.read_text())
         return {}
+
+    def _tidy_file_name_titles(self):
+        """Songs stored before titles were tidied still show the raw file name ("Song_Name")."""
+        changed = False
+        for song in self.songs.values():
+            raw = _strip_extension(song.get("filename") or "")
+            if "_" in song.get("title", "") and song["title"] == raw:
+                song["title"] = title_from_filename(song["filename"])
+                changed = True
+        if changed:
+            self._save_index()
 
     def _save_index(self):
         tmp = self.index_path.with_suffix(".tmp")
@@ -47,7 +59,7 @@ class SongStore:
         if len(data) > MAX_UPLOAD_BYTES:
             raise ValueError("file too large")
         xml = unpack(data)
-        stem = re.sub(r"\.(mxl|musicxml|xml|pdf|png|jpe?g|tiff?|bmp)$", "", Path(filename).name, flags=re.I) or "song"
+        stem = title_from_filename(filename)
         meta = parse_meta(xml, fallback_title=stem)
         if source == "omr":
             meta.update(_trust_omr_text(meta, stem))
@@ -118,6 +130,15 @@ class SongStore:
         song["selection"] = selection
         self._save_index()
         return song
+
+
+def _strip_extension(filename):
+    return re.sub(r"\.(mxl|musicxml|xml|pdf|png|jpe?g|tiff?|bmp)$", "", Path(filename).name, flags=re.I)
+
+
+def title_from_filename(filename):
+    """A readable title from a file name: "Romantic_Flight.pdf" -> "Romantic Flight"."""
+    return re.sub(r"[_\s]+", " ", _strip_extension(filename)).strip() or "song"
 
 
 def _trust_omr_text(meta, stem):

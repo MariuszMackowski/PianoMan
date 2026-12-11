@@ -70,3 +70,17 @@ def test_unpack_rejects_corrupt_mxl():
     data[200:260] = b"\x00" * 60  # damage the compressed stream
     with pytest.raises(ScoreError):
         unpack(bytes(data))
+
+
+def test_title_from_file_name_has_spaces_for_underscores(tmp_path):
+    xml = FIXTURE.replace("<work-title>Oda do radości</work-title>".encode(), b"")
+    song = SongStore(tmp_path).add(xml, "Romantic_Flight__Dragon.musicxml")
+    assert song["title"] == "Romantic Flight Dragon"
+
+
+def test_stored_file_name_titles_are_tidied_on_load(tmp_path):
+    store = SongStore(tmp_path)
+    song = store.add(FIXTURE, "Moja_Piosenka.musicxml")
+    store.songs[song["id"]]["title"] = "Moja_Piosenka"  # as saved by an older version
+    store._save_index()
+    assert SongStore(tmp_path).get(song["id"])["title"] == "Moja Piosenka"
