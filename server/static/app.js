@@ -316,7 +316,13 @@ const LEVELS = [1, 2, 3, 4, 5];
 const HANDS_PL = { rh: "prawa ręka", lh: "lewa ręka", both: "obie ręce" };
 const ALL = "Wszystko";
 let catalog = { items: [], categories: [], recommended: [] };
-let catFilter = { category: ALL, level: null, hands: null, ...savedCatalogFilter() };
+const SORTS = {
+  level: ["od najłatwiejszych", (a, b) => (a.level || 9) - (b.level || 9) || byTitle(a, b)],
+  "level-desc": ["od najtrudniejszych", (a, b) => (b.level || 0) - (a.level || 0) || byTitle(a, b)],
+  title: ["alfabetycznie", (a, b) => byTitle(a, b) || (a.level || 9) - (b.level || 9)],
+};
+const byTitle = (a, b) => a.title.localeCompare(b.title, "pl", { numeric: true });
+let catFilter = { category: ALL, level: null, hands: null, sort: "level", ...savedCatalogFilter() };
 
 function savedCatalogFilter() {
   try {
@@ -433,6 +439,9 @@ function renderCatalog() {
     (level) => setCatFilter({ level }));
   chipRow($("cat-hands"), [[null, "Każda ręka"], ...Object.entries(HANDS_PL)], catFilter.hands,
     (hands) => setCatFilter({ hands }));
+  if (!SORTS[catFilter.sort]) catFilter.sort = "level";
+  chipRow($("cat-sort"), Object.entries(SORTS).map(([key, [label]]) => [key, label]), catFilter.sort,
+    (sort) => setCatFilter({ sort }));
 
   const byId = new Map(catalog.items.map((i) => [i.id, i]));
   const recommended = new Set(catalog.recommended);
@@ -448,8 +457,7 @@ function renderCatalog() {
 
   const list = $("cat-list");
   list.innerHTML = "";
-  const items = catalog.items.filter(catalogMatches)
-    .sort((a, b) => (a.level || 9) - (b.level || 9) || a.title.localeCompare(b.title, "pl"));
+  const items = catalog.items.filter(catalogMatches).sort(SORTS[catFilter.sort][1]);
   if (!items.length) {
     list.innerHTML = catFilter.category === "Moje"
       ? '<div class="cat-empty">Nie masz jeszcze własnych utworów. Wgraj plik MusicXML przyciskiem „+ Wgraj”.</div>'
@@ -710,7 +718,7 @@ function writtenNoteName(sourceNote) {
   const step = sourceNote.Pitch.FundamentalNote;  // semitone of the letter: C=0 … B=11
   let alter = (((sourceNote.halfTone - step) % 12) + 12) % 12;
   if (alter > 6) alter -= 12;
-  if (step === 11 && alter === -1) return "B";
+  if (step === 11 && alter === -1) return "B♭";  // the Polish "B": spelled out so it isn't read as H
   if (alter !== 0 && !ALTER_SIGNS[alter]) return `${STEP_NAMES[step] || "?"}?`;  // quarter tones etc.: don't pretend
   return (STEP_NAMES[step] || "?") + (ALTER_SIGNS[alter] || "");
 }
