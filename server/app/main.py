@@ -9,12 +9,12 @@ from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconn
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
-from .batch import MAX_ZIP_BYTES, is_batch, open_batch
+from .batch import MAX_ZIP_BYTES, is_batch, new_job, run_job
 from .catalog import listing, load_catalog
 from .hub import Hub
 from .musicxml import ScoreError
 from .omr import MAX_SCAN_BYTES, is_scan, recognise
-from .songs import SongStore
+from .songs import Duplicate, SongStore, file_digest
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
 log = logging.getLogger("pianoman")
@@ -35,6 +35,8 @@ async def lifespan(_app):
         yield
     finally:
         server.close()
+        if hub.batch_task and not hub.batch_task.done():
+            hub.batch_task.cancel()  # a zip import must not hold up a reload or shutdown
 
 
 app = FastAPI(lifespan=lifespan)
@@ -74,9 +76,11 @@ async def upload_song(request: Request, filename: str):
             raise HTTPException(413, "file too large")
     data = bytes(data)
     if is_batch(filename):
-        return await _upload_batch(data, request)
+        return await _start_batch(data)
     try:
         song, movements = await _import(data, filename)
+    except Duplicate as exc:
+        return {**exc.song, "duplicate": True}
     except (ScoreError, ValueError) as exc:
         raise HTTPException(413 if str(exc) == "file too large" else 400, str(exc)) from exc
     await hub.songs_changed()
@@ -84,36 +88,43 @@ async def upload_song(request: Request, filename: str):
 
 
 async def _import(data, filename):
-    """Store one score; returns (song, movements found by recognition or None)."""
+    """Store one score; returns (song, movements found by recognition or None).
+
+    Raises Duplicate, before any recognition work, when these exact bytes were uploaded before.
+    """
+    digest = file_digest(data)
+    _refuse_duplicate(digest)
     if is_scan(data, filename):
         mxl, movements = await recognise(data, filename)
-        return store.add(mxl, filename, source="omr"), movements
-    return store.add(data, filename), None
+        _refuse_duplicate(digest)  # the same file may have been added while this one was recognised
+        return store.add(mxl, filename, source="omr", digest=digest), movements
+    return store.add(data, filename, digest=digest), None
 
 
-async def _upload_batch(data, request):
-    """Import every score in a .zip; a file that fails is reported, not fatal to the rest."""
-    added, failed = [], []
+def _refuse_duplicate(digest):
+    existing = store.find_by_digest(digest)
+    if existing:
+        raise Duplicate(existing)
+
+
+async def _start_batch(data):
+    """Import a .zip in the background; browsers follow it through "batch" messages."""
+    if hub.batch and not hub.batch["done"]:
+        raise HTTPException(409, "another zip is being imported")
     try:
-        with open_batch(data) as entries:
-            for name, read in entries:  # one at a time: recognition handles one file at a time anyway
-                if await request.is_disconnected():  # nobody would see the report; a retry would duplicate
-                    log.info("Batch upload abandoned by the client after %d file(s)", len(added) + len(failed))
-                    break
-                try:
-                    song, _ = await _import(read(), name)
-                    added.append({"id": song["id"], "title": song["title"], "source": song.get("source")})
-                except (ScoreError, ValueError) as exc:
-                    failed.append({"file": name, "error": str(exc)})
-                except Exception:
-                    log.exception("Importing %s from a zip failed", name)
-                    failed.append({"file": name, "error": "import failed"})
+        job = new_job(data)
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from exc
-    finally:
-        if added:
-            await hub.songs_changed()
-    return {"batch": True, "added": added, "failed": failed}
+    hub.batch = job
+    hub.batch_task = asyncio.create_task(run_job(job, data, _import, _batch_changed))
+    await _batch_changed(job, None)
+    return {"batch": True, **job}
+
+
+async def _batch_changed(job, added_song):
+    if added_song:
+        await hub.songs_changed()  # song lists and the catalog pick it up straight away
+    await hub.broadcast({"type": "batch", "batch": job})
 
 
 @app.get("/api/catalog")

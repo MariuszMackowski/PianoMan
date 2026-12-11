@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 
 from app.musicxml import ScoreError, parse_meta, unpack
-from app.songs import SongStore
+from app.songs import SongStore, file_digest
 
 FIXTURE = (Path(__file__).parent / "fixtures" / "ode_to_joy.musicxml").read_bytes()
 
@@ -84,3 +84,17 @@ def test_stored_file_name_titles_are_tidied_on_load(tmp_path):
     store.songs[song["id"]]["title"] = "Moja_Piosenka"  # as saved by an older version
     store._save_index()
     assert SongStore(tmp_path).get(song["id"])["title"] == "Moja Piosenka"
+
+
+def test_older_plain_uploads_get_a_digest_on_load(tmp_path):
+    store = SongStore(tmp_path)
+    plain = store.add(FIXTURE, "Oda.musicxml")
+    packed = store.add(make_mxl(FIXTURE), "Oda.mxl")
+    for song in (plain, packed):
+        del store.songs[song["id"]]["sha256"]  # as saved before duplicates were detected
+    store._save_index()
+
+    reloaded = SongStore(tmp_path)
+
+    assert reloaded.find_by_digest(file_digest(FIXTURE))["id"] == plain["id"]
+    assert reloaded.get(packed["id"])["sha256"] is None

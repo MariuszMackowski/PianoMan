@@ -1,3 +1,4 @@
+import asyncio
 import importlib
 import io
 import zipfile
@@ -5,7 +6,9 @@ from pathlib import Path
 
 import pytest
 
-from app.batch import MAX_FILES, is_batch, open_batch
+from app.batch import MAX_FILES, is_batch, new_job, open_batch, run_job
+from app.musicxml import ScoreError
+from app.songs import Duplicate
 
 FIXTURE = (Path(__file__).parent / "fixtures" / "ode_to_joy.musicxml").read_bytes()
 
@@ -47,15 +50,113 @@ def test_bad_archives_are_refused(data, message):
             pass
 
 
-def test_zip_upload_adds_good_scores_and_lists_failures(tmp_path, monkeypatch):
-    from fastapi.testclient import TestClient
+def run(job, data, import_one):
+    seen = []
+
+    async def notify(job, song):
+        seen.append([f["status"] for f in job["files"]])
+
+    asyncio.run(run_job(job, data, import_one, notify))
+    return seen
+
+
+def test_new_job_lists_every_file_as_waiting():
+    job = new_job(make_zip({"b.xml": b"b", "a.xml": b"a"}))
+    assert [(f["file"], f["status"]) for f in job["files"]] == [("a.xml", "waiting"), ("b.xml", "waiting")]
+    assert not job["done"]
+
+
+def test_job_reports_each_file_as_added_skipped_or_failed():
+    data = make_zip({"a.xml": b"a", "b.xml": b"b", "c.xml": b"c"})
+    job = new_job(data)
+
+    async def import_one(content, name):
+        if content == b"a":
+            return {"id": "s1", "title": "A", "source": "upload"}, None
+        if content == b"b":
+            raise Duplicate({"id": "s0", "title": "B"})
+        raise ScoreError("not a score")
+
+    seen = run(job, data, import_one)
+
+    assert job["done"] and seen[0] == ["working", "waiting", "waiting"]
+    assert [(f["status"], f.get("id"), f.get("error")) for f in job["files"]] == [
+        ("added", "s1", None), ("skipped", "s0", None), ("failed", None, "not a score")]
+
+
+def test_unexpected_error_fails_only_that_file():
+    data = make_zip({"a.xml": b"a", "b.xml": b"b"})
+    job = new_job(data)
+
+    async def import_one(content, name):
+        if content == b"a":
+            raise RuntimeError("boom")
+        return {"id": "s1", "title": "B"}, None
+
+    run(job, data, import_one)
+
+    assert [(f["status"], f.get("error")) for f in job["files"]] == [("failed", "import failed"), ("added", None)]
+
+
+@pytest.fixture
+def main(tmp_path, monkeypatch):
     monkeypatch.setenv("SONGS_DIR", str(tmp_path / "songs"))
-    main = importlib.reload(importlib.import_module("app.main"))
+    return importlib.reload(importlib.import_module("app.main"))
+
+
+def test_zip_upload_answers_with_the_file_list(main):
+    from fastapi.testclient import TestClient
     data = make_zip({"Oda.musicxml": FIXTURE, "zepsute.xml": b"<not-a-score/>"})
 
-    response = TestClient(main.app).post("/api/songs?filename=paczka.zip", content=data)
+    body = TestClient(main.app).post("/api/songs?filename=paczka.zip", content=data).json()
 
-    body = response.json()
-    assert response.status_code == 200 and body["batch"] is True
-    assert [s["title"] for s in body["added"]] == ["Oda do radości"]
-    assert [f["file"] for f in body["failed"]] == ["zepsute.xml"]
+    assert body["batch"] is True and body["id"]
+    assert [f["file"] for f in body["files"]] == ["Oda.musicxml", "zepsute.xml"]
+
+
+def test_zip_upload_imports_in_the_background(main):
+    data = make_zip({"Oda.musicxml": FIXTURE, "Oda_kopia.musicxml": FIXTURE, "zepsute.xml": b"<not-a-score/>"})
+
+    async def upload():
+        await main._start_batch(data)
+        await main.hub.batch_task
+
+    asyncio.run(upload())
+
+    assert [(f["file"], f["status"]) for f in main.hub.batch["files"]] == [
+        ("Oda.musicxml", "added"), ("Oda_kopia.musicxml", "skipped"), ("zepsute.xml", "failed")]
+
+
+def test_failed_notification_does_not_stop_the_import():
+    data = make_zip({"a.xml": b"a", "b.xml": b"b"})
+    job = new_job(data)
+
+    async def import_one(content, name):
+        return {"id": name, "title": name}, None
+
+    async def notify(job, song):
+        raise RuntimeError("browser gone")
+
+    asyncio.run(run_job(job, data, import_one, notify))
+
+    assert [f["status"] for f in job["files"]] == ["added", "added"]
+
+
+def test_second_zip_waits_for_the_first(main):
+    from fastapi.testclient import TestClient
+    main.hub.batch = {"id": "x", "files": [], "done": False}
+
+    response = TestClient(main.app).post("/api/songs?filename=paczka.zip", content=make_zip({"a.xml": FIXTURE}))
+
+    assert response.status_code == 409
+
+
+def test_identical_upload_returns_the_existing_song(main):
+    from fastapi.testclient import TestClient
+    client = TestClient(main.app)
+    first = client.post("/api/songs?filename=Oda.musicxml", content=FIXTURE).json()
+
+    again = client.post("/api/songs?filename=Inna_nazwa.musicxml", content=FIXTURE).json()
+
+    assert again["duplicate"] is True and again["id"] == first["id"]
+    assert len(main.store.songs) == 1

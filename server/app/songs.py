@@ -1,4 +1,5 @@
 """Song library on disk: one plain MusicXML file per song plus a JSON index."""
+import hashlib
 import json
 import re
 import secrets
@@ -11,6 +12,14 @@ from .score import parse_score
 MAX_UPLOAD_BYTES = 20 * 1024 * 1024
 
 
+class Duplicate(Exception):
+    """The exact same file is already in the library."""
+
+    def __init__(self, song):
+        super().__init__(song["title"])
+        self.song = song
+
+
 class SongStore:
     def __init__(self, directory: Path):
         self.dir = directory
@@ -18,11 +27,32 @@ class SongStore:
         self.index_path = self.dir / "songs.json"
         self.songs = self._load_index()
         self._tidy_file_name_titles()
+        self._fill_in_digests()
 
     def _load_index(self):
         if self.index_path.exists():
             return json.loads(self.index_path.read_text())
         return {}
+
+    def _fill_in_digests(self):
+        """Songs uploaded before duplicates were detected: a plain MusicXML upload is stored
+        byte for byte, so its digest can still be taken. Unpacked .mxl files and recognised
+        PDFs no longer have their original bytes and stay without one (as does the rare .xml
+        that really was a packed .mxl: its digest won't match, so it just isn't caught)."""
+        changed = False
+        for song in self.songs.values():
+            if "sha256" in song or song.get("catalog_id") or song.get("source") == "omr":
+                continue
+            path = self.score_path(song["id"])
+            plain = Path(song.get("filename") or "").suffix.lower() in (".xml", ".musicxml")
+            song["sha256"] = file_digest(path.read_bytes()) if plain and path.exists() else None
+            changed = True
+        if changed:
+            self._save_index()
+
+    def find_by_digest(self, digest):
+        """The song uploaded from exactly these bytes, if any (catalog copies are never matched)."""
+        return next((s for s in self.songs.values() if digest and s.get("sha256") == digest), None)
 
     def _tidy_file_name_titles(self):
         """Songs stored before titles were tidied still show the raw file name ("Song_Name")."""
@@ -51,10 +81,11 @@ class SongStore:
             return None
         return self.dir / f"{song_id}.musicxml"
 
-    def add(self, data: bytes, filename: str, source="upload"):
+    def add(self, data: bytes, filename: str, source="upload", digest=None):
         """Store an uploaded .musicxml/.xml/.mxl file; raises ScoreError for unreadable files.
 
-        ``source`` is "omr" when the MusicXML was recognised from a PDF or picture.
+        ``source`` is "omr" when the MusicXML was recognised from a PDF or picture, and then
+        ``digest`` is that of the uploaded PDF or picture rather than of the MusicXML.
         """
         if len(data) > MAX_UPLOAD_BYTES:
             raise ValueError("file too large")
@@ -65,6 +96,7 @@ class SongStore:
             meta.update(_trust_omr_text(meta, stem))
         song_id = secrets.token_hex(4)
         self._write(song_id, xml, {"filename": Path(filename).name, "selection": None, "source": source,
+                                   "sha256": digest or file_digest(data),
                                    "level": _level(xml, meta.get("tempo")), **meta})
         return self.songs[song_id]
 
@@ -130,6 +162,10 @@ class SongStore:
         song["selection"] = selection
         self._save_index()
         return song
+
+
+def file_digest(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
 
 
 def _strip_extension(filename):

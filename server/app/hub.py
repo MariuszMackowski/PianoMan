@@ -51,6 +51,8 @@ class Hub:
         history = store.dir.parent / "history.jsonl" if store else None
         self.practice = Practice(self, history)
         self.play_run = 0
+        self.batch = None       # the latest zip import, shown to browsers that join later
+        self.batch_task = None
         self.play_task = None  # follows a running "Posłuchaj" playback
 
     def snapshot(self):
@@ -62,6 +64,7 @@ class Hub:
             "song": self.store.get(self.song_id) if self.store and self.song_id else None,
             "practice": self.practice.summary(),
             "playing": self.playing,
+            "batch": self.batch,
         }
 
     @property

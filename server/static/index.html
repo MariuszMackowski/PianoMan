@@ -170,6 +170,16 @@
     </div>
   </section>
 
+  <!-- Progress of a .zip import: every file in the package with its status, live. -->
+  <section class="batch-panel" id="batch-panel" hidden>
+    <div class="batch-head">
+      <strong id="batch-title">Import paczki</strong>
+      <button id="batch-close" aria-label="Zamknij">✕</button>
+    </div>
+    <div class="batch-bar"><div id="batch-bar-fill"></div></div>
+    <ul class="batch-list" id="batch-list"></ul>
+  </section>
+
   <div class="keyboard-wrap"><div class="keyboard" id="keyboard"></div></div>
 
   <script src="vendor/opensheetmusicdisplay.min.js"></script>

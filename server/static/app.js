@@ -210,8 +210,16 @@ async function uploadSong(file) {
     return;
   }
   const created = await res.json();
-  if (created.batch) return showBatchResult(created);
+  if (created.batch) {
+    // the live "batch" messages may have overtaken this answer: never step back to "waiting"
+    if (batchShown !== created.id) renderBatch(created);
+    return false;  // keep the catalog open: the import runs on and the panel shows it
+  }
   send({ type: "select_song", id: created.id });
+  if (created.duplicate) {
+    alert(`Ten plik już jest w bibliotece jako „${created.title}”. Otwieram go zamiast dodawać drugi raz.`);
+    return true;
+  }
   if (scan) {
     const more = created.movements > 1
       ? ` W pliku było ${created.movements} utworów; zapisałem pierwszy. Pozostałe wgraj jako osobne pliki.` : "";
@@ -221,20 +229,68 @@ async function uploadSong(file) {
   return true;
 }
 
-/** After a .zip upload: open the first new song and say what came in and what did not. */
-function showBatchResult(result) {
-  if (result.added.length) send({ type: "select_song", id: result.added[0].id });
-  if (!$("catalog").hidden) refreshCatalog();
-  const lines = [`Dodano utworów: ${result.added.length}.`];
-  if (result.added.some((s) => s.source === "omr")) {
-    lines.push("Część nut rozpoznano z PDF-ów lub zdjęć: przesłuchaj je przyciskiem „Posłuchaj”, zanim zaczniesz ćwiczyć.");
+// --- zip import progress ---------------------------------------------------------
+
+const BATCH_STATUS = {
+  waiting: ["·", () => "czeka"],
+  working: ["⏳", (f) => (SCAN_FILE.test(f.file) ? "rozpoznaję nuty…" : "wgrywam…")],
+  added: ["✓", (f) => (f.source === "omr" ? "dodano, rozpoznane z pliku" : "dodano")],
+  skipped: ["↺", (f) => `już jest jako „${f.title}”`],
+  failed: ["✕", (f) => translateError(f.error)],
+};
+let batchShown = null;      // id of the import in the panel
+let batchDismissed = null;  // id the user closed; a finished import doesn't pop up again
+let userScrolledBatch = false;  // follow the file being imported until the user scrolls
+
+function renderBatch(job) {
+  if (!job || job.id === batchDismissed) return;
+  const panel = $("batch-panel");
+  const isNew = batchShown !== job.id;
+  if (isNew) userScrolledBatch = false;
+  batchShown = job.id;
+  panel.hidden = false;
+  const finished = job.files.filter((f) => !["waiting", "working"].includes(f.status)).length;
+  const count = (status) => job.files.filter((f) => f.status === status).length;
+  $("batch-title").textContent = job.done
+    ? `Paczka gotowa: dodano ${count("added")}, pominięto ${count("skipped")}, błędy ${count("failed")}`
+    : `Import paczki: ${finished} z ${job.files.length}`;
+  $("batch-bar-fill").style.width = `${(100 * finished) / Math.max(1, job.files.length)}%`;
+  const list = $("batch-list");
+  const scrolled = list.scrollTop;
+  list.innerHTML = "";
+  for (const f of job.files) {
+    const [icon, note] = BATCH_STATUS[f.status] || ["?", () => f.status];
+    const li = document.createElement("li");
+    li.className = f.status;
+    li.innerHTML = `<span class="batch-icon">${icon}</span><span class="batch-name"></span><span class="batch-note"></span>`;
+    li.querySelector(".batch-name").textContent = f.file;
+    li.querySelector(".batch-note").textContent = note(f);
+    if (f.id) {  // added or already there: open it
+      li.classList.add("clickable");
+      li.title = "Otwórz";
+      li.addEventListener("click", () => { send({ type: "select_song", id: f.id }); closeCatalog(); });
+    }
+    list.appendChild(li);
   }
-  if (result.failed.length) {
-    lines.push("", `Nie udało się (${result.failed.length}):`);
-    result.failed.forEach((f) => lines.push(`• ${f.file}: ${translateError(f.error)}`));
-  }
-  alert(lines.join("\n"));
-  return result.added.length > 0;
+  list.scrollTop = scrolled;  // keep the user's place while they look through the list
+  const working = list.querySelector(".working");
+  if (working && !isNew && !userScrolledBatch) working.scrollIntoView({ block: "nearest" });
+  if (!$("catalog").hidden) refreshCatalogSoon();
+}
+
+let catalogRefresh = null;
+function refreshCatalogSoon() {
+  clearTimeout(catalogRefresh);
+  catalogRefresh = setTimeout(refreshCatalog, 400);
+}
+
+function bindBatch() {
+  $("batch-list").addEventListener("wheel", () => { userScrolledBatch = true; });
+  $("batch-list").addEventListener("touchmove", () => { userScrolledBatch = true; });
+  $("batch-close").addEventListener("click", () => {
+    batchDismissed = batchShown;
+    $("batch-panel").hidden = true;
+  });
 }
 
 async function deleteSong(id, title, fromCatalog = false) {
@@ -1065,6 +1121,8 @@ function applyState(msg) {
   if (playing && !msg.playing && !practiceActive()) setCurrentMeasure(null);
   playing = !!msg.playing;
   renderListen();
+  // a browser joining mid-import, or one that missed the end while it was offline
+  if (msg.batch && (!msg.batch.done || msg.batch.id === batchShown)) renderBatch(msg.batch);
   connected = !!(s.bridge && s.midi_in);
   renderTiles();
 }
@@ -1083,6 +1141,7 @@ function handle(msg) {
     case "pass_done": onPassDone(msg); break;
     case "next": onNext(msg); break;
     case "play_pos": onPlayPos(msg); break;
+    case "batch": renderBatch(msg.batch); break;
     case "error": console.warn(msg.message); renderPracticeStatus(translateError(msg.message)); break;
   }
 }
@@ -1099,6 +1158,7 @@ const ERRORS_PL = {
   "the recognition service is not reachable": "Usługa rozpoznawania nut nie działa.",
   "PDF import is not set up on this server": "Import PDF nie jest skonfigurowany na serwerze.",
   "file too large": "Plik jest za duży.",
+  "another zip is being imported": "Trwa już import innej paczki. Poczekaj, aż się skończy.",
   "no scores in the zip": "W ZIP-ie nie ma nut (MusicXML, PDF ani zdjęć).",
   "import failed": "Nie udało się zapisać utworu.",
   "the zip is too large once unpacked": "ZIP po rozpakowaniu jest za duży.",
@@ -1154,5 +1214,6 @@ bindPractice();
 bindTiles();
 bindCatalog();
 bindNoteNames();
+bindBatch();
 renderBeatDots(4);
 connect();
