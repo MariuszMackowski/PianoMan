@@ -192,8 +192,9 @@ function setUploadBusy(text) {
 }
 
 async function uploadSong(file) {
-  const scan = SCAN_FILE.test(file.name) || file.type.startsWith("image/");
-  setUploadBusy(scan ? "Rozpoznaję nuty…" : "Wgrywam…");
+  const zip = /\.zip$/i.test(file.name);
+  const scan = !zip && (SCAN_FILE.test(file.name) || file.type.startsWith("image/"));
+  setUploadBusy(zip ? "Wgrywam paczkę…" : scan ? "Rozpoznaję nuty…" : "Wgrywam…");
   let res;
   try {
     res = await fetch(`/api/songs?filename=${encodeURIComponent(file.name)}`, { method: "POST", body: file });
@@ -209,6 +210,7 @@ async function uploadSong(file) {
     return;
   }
   const created = await res.json();
+  if (created.batch) return showBatchResult(created);
   send({ type: "select_song", id: created.id });
   if (scan) {
     const more = created.movements > 1
@@ -217,6 +219,22 @@ async function uploadSong(file) {
       + `zanim zaczniesz ćwiczyć.${more}`);
   }
   return true;
+}
+
+/** After a .zip upload: open the first new song and say what came in and what did not. */
+function showBatchResult(result) {
+  if (result.added.length) send({ type: "select_song", id: result.added[0].id });
+  if (!$("catalog").hidden) refreshCatalog();
+  const lines = [`Dodano utworów: ${result.added.length}.`];
+  if (result.added.some((s) => s.source === "omr")) {
+    lines.push("Część nut rozpoznano z PDF-ów lub zdjęć: przesłuchaj je przyciskiem „Posłuchaj”, zanim zaczniesz ćwiczyć.");
+  }
+  if (result.failed.length) {
+    lines.push("", `Nie udało się (${result.failed.length}):`);
+    result.failed.forEach((f) => lines.push(`• ${f.file}: ${translateError(f.error)}`));
+  }
+  alert(lines.join("\n"));
+  return result.added.length > 0;
 }
 
 async function deleteSong(id, title, fromCatalog = false) {
@@ -1081,12 +1099,29 @@ const ERRORS_PL = {
   "the recognition service is not reachable": "Usługa rozpoznawania nut nie działa.",
   "PDF import is not set up on this server": "Import PDF nie jest skonfigurowany na serwerze.",
   "file too large": "Plik jest za duży.",
+  "no scores in the zip": "W ZIP-ie nie ma nut (MusicXML, PDF ani zdjęć).",
+  "import failed": "Nie udało się zapisać utworu.",
+  "the zip is too large once unpacked": "ZIP po rozpakowaniu jest za duży.",
+  "broken zip file": "Uszkodzony plik ZIP.",
   "unsupported picture format": "Ten format zdjęcia nie jest obsługiwany. Zapisz je jako JPG albo PNG.",
   "the recognition service is busy": "Rozpoznawanie jest zajęte innym plikiem. Spróbuj za chwilę.",
   "recognition failed": "Rozpoznawanie nie powiodło się.",
   "hands must be one of ['both', 'left', 'right']": "Nieznany wybór ręki.",
 };
-const translateError = (m) => ERRORS_PL[m] || m;
+// messages that carry details (file content, numbers): matched by their start
+const ERROR_PREFIXES_PL = [
+  ["unsupported score type", "To nie jest plik z nutami MusicXML."],
+  ["not valid XML", "To nie jest poprawny plik MusicXML."],
+  ["broken .mxl file", "Uszkodzony plik .mxl."],
+  ["no MusicXML file inside", "W pliku .mxl nie ma nut."],
+  ["the score has no parts", "Plik nie zawiera żadnej partii nut."],
+  ["unsupported file type", "Ten typ pliku nie jest obsługiwany."],
+  ["too many files in the zip", "Za dużo plików w ZIP-ie (najwyżej 100)."],
+  ["recognition failed", "Rozpoznawanie nie powiodło się."],
+  ["recognition took too long", "Rozpoznawanie trwało za długo."],
+];
+const translateError = (m) =>
+  ERRORS_PL[m] || (ERROR_PREFIXES_PL.find(([prefix]) => String(m).startsWith(prefix)) || [])[1] || m;
 
 function send(obj) {
   if (socket && socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify(obj));

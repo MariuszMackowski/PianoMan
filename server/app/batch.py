@@ -1,0 +1,63 @@
+"""Uploading many scores at once: a .zip whose files each become a song."""
+import io
+import zipfile
+import zlib
+from contextlib import contextmanager
+from functools import partial
+from pathlib import PurePosixPath
+
+from .omr import MAX_SCAN_BYTES, SCAN_SUFFIXES
+
+MAX_ZIP_BYTES = 200 * 1024 * 1024
+MAX_FILES = 100
+SCORE_SUFFIXES = {".musicxml", ".xml", ".mxl"} | SCAN_SUFFIXES
+ZIP_ERRORS = (zipfile.BadZipFile, zipfile.LargeZipFile, zlib.error, RuntimeError, NotImplementedError, EOFError)
+
+
+def is_batch(filename: str) -> bool:
+    """Only a .zip is a batch; an .mxl is also a zip archive but holds a single score."""
+    return filename.lower().endswith(".zip")
+
+
+def _path(info):
+    return PurePosixPath(info.filename.replace("\\", "/"))  # some Windows tools store backslashes
+
+
+def _wanted(info):
+    path = _path(info)
+    hidden = any(part.startswith(".") or part == "__MACOSX" for part in path.parts)  # macOS and dot files
+    return not info.is_dir() and not hidden and path.suffix.lower() in SCORE_SUFFIXES
+
+
+def _read(zf, info):
+    """One file's bytes, with the same size limit as a single upload; raises ValueError."""
+    if info.file_size > MAX_SCAN_BYTES:
+        raise ValueError("file too large")
+    try:
+        with zf.open(info) as f:
+            content = f.read(MAX_SCAN_BYTES + 1)  # the size in the header can lie
+    except ZIP_ERRORS as exc:
+        raise ValueError("broken zip file") from exc
+    if len(content) > MAX_SCAN_BYTES:
+        raise ValueError("file too large")
+    return content
+
+
+@contextmanager
+def open_batch(data: bytes):
+    """Yield [(file name, read)] for the scores in the archive, in name order.
+
+    ``read()`` unpacks one file only when it is needed, so a big archive is never held
+    in memory unpacked. Raises ValueError when the archive is broken, empty or too long.
+    """
+    try:
+        zf = zipfile.ZipFile(io.BytesIO(data))
+    except ZIP_ERRORS as exc:
+        raise ValueError("broken zip file") from exc
+    with zf:
+        infos = sorted((i for i in zf.infolist() if _wanted(i)), key=lambda i: i.filename.lower())
+        if not infos:
+            raise ValueError("no scores in the zip")
+        if len(infos) > MAX_FILES:
+            raise ValueError(f"too many files in the zip (at most {MAX_FILES})")
+        yield [(_path(i).name, partial(_read, zf, i)) for i in infos]

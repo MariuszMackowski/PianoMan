@@ -9,6 +9,7 @@ from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconn
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
+from .batch import MAX_ZIP_BYTES, is_batch, open_batch
 from .catalog import listing, load_catalog
 from .hub import Hub
 from .musicxml import ScoreError
@@ -60,27 +61,59 @@ async def browser_socket(ws: WebSocket):
 async def upload_song(request: Request, filename: str):
     """Raw-body upload (the browser sends the file as-is) to avoid a multipart dependency.
 
-    MusicXML is stored directly; a PDF or a picture is first read by the OMR service.
+    MusicXML is stored directly; a PDF or a picture is first read by the OMR service;
+    a .zip adds every score inside it and reports the ones that failed.
     """
-    if int(request.headers.get("content-length") or 0) > MAX_SCAN_BYTES:
+    limit = MAX_ZIP_BYTES if is_batch(filename) else MAX_SCAN_BYTES
+    if int(request.headers.get("content-length") or 0) > limit:
         raise HTTPException(413, "file too large")
     data = bytearray()
     async for chunk in request.stream():
         data += chunk
-        if len(data) > MAX_SCAN_BYTES:
+        if len(data) > limit:
             raise HTTPException(413, "file too large")
     data = bytes(data)
-    movements = None
+    if is_batch(filename):
+        return await _upload_batch(data, request)
     try:
-        if is_scan(data, filename):
-            mxl, movements = await recognise(data, filename)
-            song = store.add(mxl, filename, source="omr")
-        else:
-            song = store.add(data, filename)
+        song, movements = await _import(data, filename)
     except (ScoreError, ValueError) as exc:
         raise HTTPException(413 if str(exc) == "file too large" else 400, str(exc)) from exc
     await hub.songs_changed()
     return {**song, "movements": movements}  # a PDF may hold several pieces; only the first is kept
+
+
+async def _import(data, filename):
+    """Store one score; returns (song, movements found by recognition or None)."""
+    if is_scan(data, filename):
+        mxl, movements = await recognise(data, filename)
+        return store.add(mxl, filename, source="omr"), movements
+    return store.add(data, filename), None
+
+
+async def _upload_batch(data, request):
+    """Import every score in a .zip; a file that fails is reported, not fatal to the rest."""
+    added, failed = [], []
+    try:
+        with open_batch(data) as entries:
+            for name, read in entries:  # one at a time: recognition handles one file at a time anyway
+                if await request.is_disconnected():  # nobody would see the report; a retry would duplicate
+                    log.info("Batch upload abandoned by the client after %d file(s)", len(added) + len(failed))
+                    break
+                try:
+                    song, _ = await _import(read(), name)
+                    added.append({"id": song["id"], "title": song["title"], "source": song.get("source")})
+                except (ScoreError, ValueError) as exc:
+                    failed.append({"file": name, "error": str(exc)})
+                except Exception:
+                    log.exception("Importing %s from a zip failed", name)
+                    failed.append({"file": name, "error": "import failed"})
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    finally:
+        if added:
+            await hub.songs_changed()
+    return {"batch": True, "added": added, "failed": failed}
 
 
 @app.get("/api/catalog")
