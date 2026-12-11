@@ -6,7 +6,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, HTMLResponse
 from fastapi.staticfiles import StaticFiles
 
 from .batch import MAX_ZIP_BYTES, is_batch, new_job, run_job
@@ -152,6 +152,21 @@ BRIDGE_DIR = Path(os.environ.get("BRIDGE_DIR", "/bridge"))
 if BRIDGE_DIR.is_dir():
     # lets the RPi download the bridge files with curl
     app.mount("/bridge", StaticFiles(directory=BRIDGE_DIR), name="bridge")
+VERSIONED_ASSETS = ("style.css", "app.js")
+
+
+@app.get("/", response_class=HTMLResponse)
+@app.get("/index.html", response_class=HTMLResponse)
+async def index_page():
+    """The page with "app.js?v=<content hash>": an iPhone home-screen app keeps its own cache,
+    which no reload clears, so a changed file must get a new address."""
+    html = (STATIC_DIR / "index.html").read_text(encoding="utf-8")
+    for name in VERSIONED_ASSETS:
+        version = file_digest((STATIC_DIR / name).read_bytes())[:10]
+        html = html.replace(f'"{name}"', f'"{name}?v={version}"')
+    return HTMLResponse(html, headers={"Cache-Control": "no-cache"})
+
+
 class FreshStaticFiles(StaticFiles):
     """The page's own files change with every update: make browsers revalidate them
     (a cheap ETag check) instead of running yesterday's app.js after a reload."""
