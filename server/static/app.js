@@ -674,12 +674,11 @@ function bindSheet() {
 
 // --- practice ---------------------------------------------------------------
 
-const RESULT_CLASSES = ["res-ok", "res-early", "res-late", "res-wrong", "res-missed", "res-retry", "res-next", "stale"];
+const RESULT_CLASSES = ["res-ok", "res-early", "res-late", "res-wrong", "res-missed", "res-retry", "res-next"];
 let practice = { phase: "off", expected: [], marks: {}, pass: 0, history: [], settings: {} };
 let noteIndex = new Map();   // "measure:offset:midi" -> notehead SVG elements
 let shownPass = 0;
 let shownMarks = new Map();  // note id -> result, for the pass on screen
-let staleMarks = new Map();  // results of the previous pass, shown faded until replaced
 let currentMeasure = null;
 let nextIds = [];            // wait mode: notes to play now
 let hintKeys = [];
@@ -822,20 +821,17 @@ function noteElements(id) {
   return n ? noteIndex.get(noteKey(n.measure, n.offset, n.midi)) || [] : [];
 }
 
-function paintNote(id, result, stale = false) {
+function paintNote(id, result) {
   for (const el of noteElements(id)) {
     el.classList.remove(...RESULT_CLASSES);
     if (result) el.classList.add(`res-${result}`);
-    if (result && stale) el.classList.add("stale");
   }
 }
 
 /** Wait mode: highlight the notes (and keys) to play now, unless they already carry a result. */
 function showNext(next) {
   for (const id of nextIds) {
-    if (shownMarks.has(id)) continue;
-    if (staleMarks.has(id)) paintNote(id, staleMarks.get(id), true);
-    else paintNote(id, null);
+    if (!shownMarks.has(id)) paintNote(id, null);
   }
   hintKeys.forEach((m) => keyEls.get(m) && keyEls.get(m).classList.remove("hint"));
   nextIds = next ? next.ids : [];
@@ -856,35 +852,26 @@ function clearMarks() {
   const selector = RESULT_CLASSES.map((c) => `#sheet .${c}`).join(",");
   document.querySelectorAll(selector).forEach((el) => el.classList.remove(...RESULT_CLASSES));
   shownMarks = new Map();
-  staleMarks = new Map();
   nextIds = [];
 }
 
-/** A new pass fades the previous colours; each note is repainted as it gets its new result. */
+/** A new pass starts from a clean, all-black score. */
 function showPass(number) {
   if (number <= shownPass) return;
   shownPass = number;
-  for (const [id, result] of shownMarks) paintNote(id, result, true);
-  staleMarks = shownMarks;
+  for (const id of shownMarks.keys()) paintNote(id, null);
   shownMarks = new Map();
 }
 
 function applyMark(msg) {
   showPass(msg.pass);
   if (msg.midi != null) flashKey(msg.midi, msg.result);
-  if (msg.pass === shownPass - 1 && !shownMarks.has(msg.id)) {
-    staleMarks.set(msg.id, msg.result);  // last notes of the previous pass resolve after it ends
-    paintNote(msg.id, msg.result, true);
-    return;
-  }
-  if (msg.pass !== shownPass) return;
+  if (msg.pass !== shownPass) return;  // a late result of the previous pass: the score is already clean
   shownMarks.set(msg.id, msg.result);
-  staleMarks.delete(msg.id);
   paintNote(msg.id, msg.result);
 }
 
 function repaintMarks() {
-  for (const [id, result] of staleMarks) if (!shownMarks.has(id)) paintNote(id, result, true);
   for (const [id, result] of shownMarks) paintNote(id, result);
   for (const id of nextIds) if (!shownMarks.has(id)) paintNote(id, "next");
 }

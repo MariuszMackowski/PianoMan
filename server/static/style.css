@@ -153,12 +153,13 @@ label.check { display: flex; align-items: center; gap: 6px; }
   background: var(--press); box-shadow: 0 0 6px rgba(242, 181, 68, .8); will-change: transform;
 }
 #play-line[hidden] { display: none; }
-#sheet .res-ok, #sheet .res-ok * { fill: #2da44e !important; stroke: #2da44e !important; }
-#sheet .res-early, #sheet .res-early *, #sheet .res-late, #sheet .res-late * { fill: #d9822b !important; stroke: #d9822b !important; }
-#sheet .res-wrong, #sheet .res-wrong *, #sheet .res-missed, #sheet .res-missed * { fill: #d1242f !important; stroke: #d1242f !important; }
-#sheet .stale { opacity: .35; }
-#sheet .res-retry, #sheet .res-retry * { fill: #d9822b !important; stroke: #d9822b !important; }
-#sheet .res-next, #sheet .res-next * { fill: #1f6feb !important; stroke: #1f6feb !important; }
+/* Results colour the inside of the notehead; a black outline keeps every note easy to read. */
+#sheet [class*="res-"], #sheet [class*="res-"] * { stroke: #111 !important; stroke-width: 1.2px; paint-order: stroke; }
+#sheet .res-ok, #sheet .res-ok * { fill: #2da44e !important; }
+#sheet .res-early, #sheet .res-early *, #sheet .res-late, #sheet .res-late *,
+#sheet .res-retry, #sheet .res-retry * { fill: #d9822b !important; }
+#sheet .res-wrong, #sheet .res-wrong *, #sheet .res-missed, #sheet .res-missed * { fill: #d1242f !important; }
+#sheet .res-next, #sheet .res-next * { fill: #1f6feb !important; }
 .key.hint.white { background: #b6d4fe; }
 .key.hint.black { background: #3b6fc4; }
 #tolerance-row.disabled { opacity: .4; }
