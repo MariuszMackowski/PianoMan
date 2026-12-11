@@ -143,6 +143,13 @@ The tests cover MusicXML parsing (chords, voices, ties, pickup measures), timed 
 scoring, the hub's message routing, the catalog notation and listing, and the bridge's MIDI
 parsing.
 
+## Planned
+
+- More pieces in the catalog.
+- PDF import: printed scans, digital PDFs and phone photos turned into MusicXML with
+  [Audiveris](https://github.com/Audiveris/audiveris) (optical music recognition).
+- "Posłuchaj" (listen): play a score through the Pi's synth to check it by ear.
+
 ## Limitations
 
 - Only the moment you press a key is scored, not how long you hold it.
