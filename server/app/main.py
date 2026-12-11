@@ -152,4 +152,14 @@ BRIDGE_DIR = Path(os.environ.get("BRIDGE_DIR", "/bridge"))
 if BRIDGE_DIR.is_dir():
     # lets the RPi download the bridge files with curl
     app.mount("/bridge", StaticFiles(directory=BRIDGE_DIR), name="bridge")
-app.mount("/", StaticFiles(directory=STATIC_DIR, html=True), name="static")
+class FreshStaticFiles(StaticFiles):
+    """The page's own files change with every update: make browsers revalidate them
+    (a cheap ETag check) instead of running yesterday's app.js after a reload."""
+
+    def file_response(self, *args, **kwargs):
+        response = super().file_response(*args, **kwargs)
+        response.headers["Cache-Control"] = "no-cache"
+        return response
+
+
+app.mount("/", FreshStaticFiles(directory=STATIC_DIR, html=True), name="static")
