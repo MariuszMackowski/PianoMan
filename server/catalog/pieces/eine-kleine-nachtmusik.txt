@@ -1,0 +1,9 @@
+title: Eine kleine Nachtmusik (początek)
+composer: W. A. Mozart
+category: Klasyka
+time: 4/4
+key: 1
+tempo: 100
+# the opening is played in unison by all strings, so the left hand doubles it an octave lower
+RH: g4/4 r/8 d4 g4/4 r/8 d4 | g4/8 d4 g4 b4 d5/4 r | c5/4 r/8 a4 c5/4 r/8 a4 | c5/8 a4 f#4 a4 d4/4 r
+LH: g3/4 r/8 d3 g3/4 r/8 d3 | g3/8 d3 g3 b3 d4/4 r | c4/4 r/8 a3 c4/4 r/8 a3 | c4/8 a3 f#3 a3 d3/4 r

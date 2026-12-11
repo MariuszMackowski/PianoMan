@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Pianoman bridge: forwards MIDI keyboard events from the Raspberry Pi to the
-Pianoman server and plays metronome clicks on the local FluidSynth.
+Pianoman server, and plays metronome clicks and whole scores ("listen") on the
+local FluidSynth.
 
 All timestamps (notes and metronome ticks) come from this machine's monotonic
 clock, so the server can compare them without any clock synchronisation.
@@ -23,6 +24,8 @@ PORT_POLL_SECONDS = 2.0
 PING_SECONDS = 5.0
 RECONNECT_MAX_SECONDS = 10.0
 CLICK_LENGTH_SECONDS = 0.05
+PLAY_LEAD_SECONDS = 0.3
+MAX_LINE_BYTES = 1 << 20  # a "play" command carries the whole score
 
 
 def parse_midi(message):
@@ -143,6 +146,63 @@ class Metronome:
             n += 1
 
 
+class Player:
+    """Plays a list of timed notes on the synth; stopping silences every sounding note."""
+
+    def __init__(self, midi, report, channel):
+        self.midi = midi
+        self.report = report
+        self.status_on = 0x90 | (channel - 1)
+        self.status_off = 0x80 | (channel - 1)
+        self.task = None
+        self.sounding = {}  # note -> number of overlapping copies still held
+
+    def play(self, notes, run=None, lead=PLAY_LEAD_SECONDS):
+        """`notes` are [start_s, midi, duration_s, velocity] relative to the start, `lead` s from now."""
+        self.stop()
+        lead = float(lead)
+        if not 0 <= lead <= 5:
+            raise ValueError("bad lead time")
+        events = []
+        for start, note, duration, velocity in notes:
+            start, duration = float(start), float(duration)
+            if not all(math.isfinite(x) for x in (start, duration, float(note), float(velocity))):
+                raise ValueError("bad note")
+            note, velocity = int(note), min(max(int(velocity), 1), 127)
+            if not 0 <= note <= 127:
+                raise ValueError("bad note")
+            events.append((start + duration, 0, note, 0))   # note-offs sort first at equal times
+            events.append((start, 1, note, velocity))
+        events.sort()
+        self.task = asyncio.ensure_future(self._run(events, run, lead))
+
+    def stop(self):
+        if self.task:
+            self.task.cancel()
+            self.task = None
+        for note in self.sounding:
+            self.midi.send([self.status_off, note, 0])
+        self.sounding.clear()
+
+    async def _run(self, events, run, lead):
+        start = time.monotonic() + lead
+        for at, is_on, note, velocity in events:
+            await asyncio.sleep(max(0.0, start + at - time.monotonic()))
+            held = self.sounding.get(note, 0)
+            if is_on:
+                if held:  # one synth key per pitch: restrike it, and release only when the last copy ends
+                    self.midi.send([self.status_off, note, 0])
+                self.midi.send([self.status_on, note, velocity])
+                self.sounding[note] = held + 1
+            elif held == 1:
+                self.midi.send([self.status_off, note, 0])
+                del self.sounding[note]
+            elif held:
+                self.sounding[note] = held - 1
+        self.task = None
+        self.report({"type": "play_done", "run": run, "t": time.monotonic()})
+
+
 class Bridge:
     def __init__(self, args):
         self.args = args
@@ -150,6 +210,7 @@ class Bridge:
         self.queue = None
         self.midi = None
         self.metronome = None
+        self.player = None
 
     def emit(self, event):
         """Thread-safe: queue an event for the server (called from the rtmidi thread too)."""
@@ -175,6 +236,7 @@ class Bridge:
         self.metronome = Metronome(
             self.midi, self.emit, self.args.click_channel, self.args.click_accent, self.args.click_beat
         )
+        self.player = Player(self.midi, self.emit, self.args.play_channel)
         asyncio.ensure_future(self._watch_ports())
         self.reconnect_delay = 1.0
         while True:
@@ -196,7 +258,7 @@ class Bridge:
             await asyncio.sleep(PORT_POLL_SECONDS)
 
     async def _session(self):
-        reader, writer = await asyncio.open_connection(self.args.host, self.args.port)
+        reader, writer = await asyncio.open_connection(self.args.host, self.args.port, limit=MAX_LINE_BYTES)
         self.reconnect_delay = 1.0
         log.info("Connected to %s:%s", self.args.host, self.args.port)
         # Drop events queued while offline: stale notes are useless for live feedback.
@@ -216,6 +278,7 @@ class Bridge:
         finally:
             for task in tasks:
                 task.cancel()
+            self.player.stop()  # the server can no longer stop it
             writer.close()
 
     async def _send_loop(self, writer):
@@ -231,7 +294,7 @@ class Bridge:
                 raise ConnectionError("server closed the connection")
             try:
                 self._handle_command(json.loads(line))
-            except (ValueError, KeyError, TypeError) as exc:
+            except (ValueError, KeyError, TypeError, OverflowError) as exc:
                 log.warning("Bad command %r: %s", line[:200], exc)
 
     async def _ping_loop(self):
@@ -253,6 +316,10 @@ class Bridge:
             self.metronome.set_volume(min(max(int(command["volume"]), 1), 127))
         elif kind == "metronome_stop":
             self.metronome.stop()
+        elif kind == "play":
+            self.player.play(command["notes"], command.get("run"), command.get("lead", PLAY_LEAD_SECONDS))
+        elif kind == "play_stop":
+            self.player.stop()
         elif kind == "status_request":
             self.emit(self.status_event())
 
@@ -266,6 +333,7 @@ def main():
     parser.add_argument("--click-channel", type=int, default=10, help="MIDI channel for clicks (10 = GM drums)")
     parser.add_argument("--click-accent", type=int, default=76, help="note for the first beat (76 = high wood block)")
     parser.add_argument("--click-beat", type=int, default=77, help="note for other beats (77 = low wood block)")
+    parser.add_argument("--play-channel", type=int, default=1, help="MIDI channel for playing scores (1 = piano)")
     parser.add_argument("-v", "--verbose", action="store_true")
     args = parser.parse_args()
     logging.basicConfig(

@@ -75,7 +75,7 @@ button, select, input[type=number] {
 button { cursor: pointer; min-width: 44px; }
 button:active { transform: translateY(1px); }
 button.primary { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; min-width: 90px; }
-button.primary.running { background: var(--bad); border-color: var(--bad); }
+button.primary.running, #listen-toggle.running { background: var(--bad); border-color: var(--bad); color: #fff; }
 
 .bpm { display: flex; align-items: baseline; gap: 4px; }
 .bpm input { width: 80px; font-size: 22px; text-align: center; font-weight: 600; }
@@ -222,6 +222,7 @@ label.check { display: flex; align-items: center; gap: 6px; }
   .tile-status { align-items: center; }
   .mini-clear { padding: 2px 8px; font-size: 12px; min-width: 0; margin-left: auto; }
   .mini-clear[hidden] { display: none; }
+  #m-clear:not([hidden]) + #m-listen { margin-left: 4px; }
   .sheet-wrap { flex: 1; min-height: 0; overflow: auto; display: flex; align-items: center; }
   #sheet { flex: none; }
 

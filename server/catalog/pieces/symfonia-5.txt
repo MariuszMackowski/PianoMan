@@ -1,0 +1,9 @@
+title: V Symfonia (motyw losu)
+composer: L. van Beethoven
+category: Klasyka
+time: 2/4
+key: -3
+tempo: 120
+# the motif is played in unison, so the left hand doubles it an octave lower
+RH: r/8 g4 g4 g4 | eb4/2 | r/8 f4 f4 f4 | d4/2~ | d4/2
+LH: r/8 g3 g3 g3 | eb3/2 | r/8 f3 f3 f3 | d3/2~ | d3/2

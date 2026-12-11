@@ -4,11 +4,15 @@ import json
 import logging
 import math
 
+from .exercise import HANDS
+from .playback import build as build_playback
 from .practice import Practice, validate_settings
+from .score import parse_score
 
 log = logging.getLogger("pianoman.hub")
 
 BRIDGE_TIMEOUT_SECONDS = 15.0
+PLAY_LEAD_SECONDS = 0.3  # sent with the notes: the bridge starts this long after receiving them
 ALLOWED_BEATS = set(range(1, 13))
 
 
@@ -46,6 +50,8 @@ class Hub:
         self.metronome = {"running": False, "bpm": 80, "beats": 4, "volume": 90}
         history = store.dir.parent / "history.jsonl" if store else None
         self.practice = Practice(self, history)
+        self.play_run = 0
+        self.play_task = None  # follows a running "Posłuchaj" playback
 
     def snapshot(self):
         return {
@@ -55,7 +61,12 @@ class Hub:
             "songs": self.store.list() if self.store else [],
             "song": self.store.get(self.song_id) if self.store and self.song_id else None,
             "practice": self.practice.summary(),
+            "playing": self.playing,
         }
+
+    @property
+    def playing(self):
+        return self.play_task is not None and not self.play_task.done()
 
     async def broadcast(self, message):
         data = json.dumps(message)
@@ -77,6 +88,7 @@ class Hub:
             self.bridge_writer.close()
         self.bridge_writer = writer
         self.practice.reset_clock()
+        self._cancel_playback()  # the bridge silenced its player when its old session ended
         log.info("Bridge connected: %s", peer)
         self.status["bridge"] = True
         try:
@@ -99,6 +111,7 @@ class Hub:
                 self.status.update(bridge=False, midi_in=None, midi_out=None)
                 self.practice.stop()
                 self.practice.reset_clock()
+                self._cancel_playback()
                 self.metronome["running"] = False
                 await self.broadcast(self.snapshot())
             writer.close()
@@ -158,6 +171,8 @@ class Hub:
             "set_selection": self._cmd_set_selection,
             "practice_start": self._cmd_practice_start,
             "practice_stop": self._cmd_practice_stop,
+            "play_start": self._cmd_play_start,
+            "play_stop": self._cmd_play_stop,
         }.get(command.get("type"))
         if handler is None:
             raise ValueError(f"unknown command: {command.get('type')!r}")
@@ -170,6 +185,7 @@ class Hub:
             raise ValueError("unknown song")
         if song_id != self.song_id:
             await self._cmd_practice_stop({})
+            await self._cmd_play_stop({})
         self.song_id = song_id
 
     async def _cmd_open_catalog(self, command):
@@ -189,6 +205,7 @@ class Hub:
         if not self.song_id:
             raise ValueError("no song selected")
         await self._cmd_practice_stop({})
+        await self._cmd_play_stop({})
         try:
             self.store.set_selection(self.song_id, command.get("selection"))
         except (KeyError, TypeError, OverflowError) as exc:
@@ -199,6 +216,7 @@ class Hub:
         if self.song_id and not self.store.get(self.song_id):
             self.song_id = None
             await self._cmd_practice_stop({})
+            await self._cmd_play_stop({})
         await self.broadcast(self.snapshot())
 
     async def _cmd_practice_start(self, command):
@@ -206,9 +224,8 @@ class Hub:
         settings = validate_settings(command)
         if not self.bridge_writer:
             raise ValueError("the RPi bridge is not connected")
-        song = self.store.get(self.song_id) if self.store and self.song_id else None
-        if not song:
-            raise ValueError("no song selected")
+        song = self._current_song()
+        await self._cmd_play_stop({})
         was_timed = self.practice.timed
         beats = self.practice.start(song, self.store.score_path(song["id"]), settings, self.metronome)
         if settings["mode"] == "wait":
@@ -231,6 +248,63 @@ class Hub:
             self.metronome["running"] = False
             await self._send_bridge({"type": "metronome_stop"})
 
+    def _current_song(self):
+        song = self.store.get(self.song_id) if self.store and self.song_id else None
+        if not song:
+            raise ValueError("no song selected")
+        return song
+
+    async def _cmd_play_start(self, command):
+        """Play the selection (or the whole song) on the synth at the metronome's tempo."""
+        hands = command.get("hands", "both")
+        if hands not in HANDS:
+            raise ValueError(f"hands must be one of {sorted(HANDS)}")
+        if not self.bridge_writer:
+            raise ValueError("the RPi bridge is not connected")
+        song = self._current_song()
+        score = parse_score(self.store.score_path(song["id"]).read_bytes())
+        selection = song.get("selection") or {"start": 0, "end": len(score.measure_starts) - 1}
+        quarter_seconds = 60.0 / self.metronome["bpm"] * score.beat_type / 4
+        plan = build_playback(score, selection["start"], selection["end"], HANDS[hands], quarter_seconds)
+        if not plan.notes:
+            raise ValueError("no notes for this hand in the selected measures")
+        await self._cmd_practice_stop({})
+        await self._cmd_play_stop({})
+        if self.metronome["running"]:  # free-running clicks would not line up with the music
+            self.metronome["running"] = False
+            await self._send_bridge({"type": "metronome_stop"})
+        self.play_run += 1
+        command = {"type": "play", "notes": plan.notes, "run": self.play_run, "lead": PLAY_LEAD_SECONDS}
+        if not await self._send_bridge(command):
+            raise ValueError("could not reach the RPi bridge")
+        self.play_task = asyncio.ensure_future(self._follow_playback(plan))
+
+    async def _follow_playback(self, plan):
+        """Announce each measure as it starts so the browsers can scroll along, then the end."""
+        loop = asyncio.get_running_loop()
+        start = loop.time() + PLAY_LEAD_SECONDS
+        try:
+            for measure, at in plan.measure_times:
+                if at >= plan.total:
+                    break
+                await asyncio.sleep(max(0.0, start + at - loop.time()))
+                await self.broadcast({"type": "play_pos", "measure": measure})
+            await asyncio.sleep(max(0.0, start + plan.total - loop.time()))
+        finally:
+            if self.play_task is asyncio.current_task():  # a cancelled run must not clear its successor
+                self.play_task = None
+        await self.broadcast(self.snapshot())
+
+    def _cancel_playback(self):
+        if self.play_task:
+            self.play_task.cancel()
+            self.play_task = None
+
+    async def _cmd_play_stop(self, _command):
+        if self.playing:
+            self._cancel_playback()
+            await self._send_bridge({"type": "play_stop"})
+
     async def on_practice_finished(self):
         """A single (non-looping) run ended: stop the clicks and tell everyone."""
         self.metronome["running"] = False
@@ -241,6 +315,8 @@ class Hub:
         """start/stop toggle playback; config only stores settings (and re-sends them if playing)."""
         command = validate_metronome(command)
         kind = command["type"]
+        if kind == "metronome_start":
+            await self._cmd_play_stop({})
         if kind == "metronome_stop":
             if self.practice.timed:
                 self.practice.stop()

@@ -1,0 +1,13 @@
+title: Marsz turecki (temat)
+composer: W. A. Mozart
+category: Klasyka
+time: 2/4
+key: 0
+tempo: 70
+pickup: yes
+RH: b4/16 a4 g#4 a4
+    | c5/8 r d5/16 c5 b4 c5 | e5/8 r f5/16 e5 d#5 e5 | b5/16 a5 g#5 a5 b5 a5 g#5 a5 | c6/4 a5/8 c6
+    | b5/8 a5 g5 a5 | b5/8 a5 g5 a5 | b5/8 a5 g5 f#5 | e5/4
+LH: r/4
+    | a3/8 [c4 e4] [c4 e4] [c4 e4] | a3/8 [c4 e4] [c4 e4] [c4 e4] | a3/8 [c4 e4] [c4 e4] [c4 e4] | a3/8 [c4 e4] [c4 e4] [c4 e4]
+    | e3/8 [g3 b3] [g3 b3] [g3 b3] | e3/8 [g3 b3] [g3 b3] [g3 b3] | b2/8 [d#3 a3] [d#3 a3] [d#3 a3] | e3/4

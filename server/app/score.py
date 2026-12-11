@@ -20,6 +20,7 @@ class Note:
     midi: int
     staff: int         # 1-based, counted across parts (part 1 staff 2 -> 2)
     tied: bool = False # held over from the previous note, not struck again
+    duration: float = 0.0  # in quarters, as written (a tie's continuation is a separate note)
 
     def to_dict(self):
         return asdict(self)
@@ -82,7 +83,8 @@ def _read_part(part, staff_offset):
                     midi = _midi(pitch)
                     if midi is not None:
                         staff = int(el.findtext("staff") or 1) + staff_offset
-                        raw.append((m_index, onset / divisions, midi, staff, _is_tie_continuation(el)))
+                        raw.append((m_index, onset / divisions, midi, staff, _is_tie_continuation(el),
+                                    duration / divisions))
             longest = max(longest, pos)
         lengths.append(longest / divisions)
     return raw, lengths
@@ -120,13 +122,15 @@ def parse_score(xml: bytes) -> Score:
 
     # One key per (time, pitch, staff): a notehead shared by two voices is struck once.
     unique = {}
-    for m, off, midi, staff, tied in raw:
+    for m, off, midi, staff, tied, duration in raw:
         key = (m, round(off, 6), midi, staff)
-        unique[key] = unique.get(key, True) and tied  # struck if any copy is struck
+        was_tied, longest = unique.get(key, (True, 0.0))
+        unique[key] = (was_tied and tied, max(longest, duration))  # struck if any copy is struck
     ordered = sorted(unique.items(), key=lambda kv: (starts[kv[0][0]] + kv[0][1], kv[0][2], kv[0][3]))
     notes = [
-        Note(id=i, measure=m, onset=round(starts[m] + off, 6), offset=off, midi=midi, staff=staff, tied=tied)
-        for i, ((m, off, midi, staff), tied) in enumerate(ordered)
+        Note(id=i, measure=m, onset=round(starts[m] + off, 6), offset=off, midi=midi, staff=staff, tied=tied,
+             duration=round(duration, 6))
+        for i, ((m, off, midi, staff), (tied, duration)) in enumerate(ordered)
     ]
     beats = root.findtext(".//time/beats")
     beat_type = root.findtext(".//time/beat-type")

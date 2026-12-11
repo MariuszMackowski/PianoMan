@@ -770,7 +770,29 @@ function practiceSettings() {
   };
 }
 
+// --- listen (the synth plays the score) ------------------------------------------
+
+let playing = false;
+
+function renderListen() {
+  const btn = $("listen-toggle");
+  btn.textContent = playing ? "Stop" : "Posłuchaj";
+  btn.classList.toggle("running", playing);
+  btn.disabled = $("practice-toggle").disabled;
+  $("m-listen").textContent = playing ? "■ stop" : "▶ posłuchaj";
+  $("m-listen").disabled = btn.disabled;
+}
+
+function toggleListen() {
+  send(playing ? { type: "play_stop" } : { type: "play_start", hands: $("hands").value });
+}
+
+function onPlayPos(msg) {
+  setCurrentMeasure(msg.measure);
+}
+
 function bindPractice() {
+  $("listen-toggle").addEventListener("click", toggleListen);
   $("practice-toggle").addEventListener("click", () => {
     if (practiceActive()) send({ type: "practice_stop" });
     else send({ type: "practice_start", ...practiceSettings() });
@@ -855,6 +877,7 @@ function bindTiles() {
   $("m-metro").addEventListener("click", () => $("metro-toggle").click());
   $("m-practice").addEventListener("click", () => $("practice-toggle").click());
   $("m-clear").addEventListener("click", () => $("selection-clear").click());
+  $("m-listen").addEventListener("click", toggleListen);
   $("m-mode").addEventListener("click", () => {
     $("mode").value = $("mode").value === "wait" ? "timed" : "wait";
     $("mode").dispatchEvent(new Event("change"));  // same path as the full panel (restarts a running exercise)
@@ -888,6 +911,9 @@ function applyState(msg) {
   else renderSelection();
   applyPractice(msg.practice, songChanged);
   $("practice-toggle").disabled = !song || !s.bridge;
+  if (playing && !msg.playing && !practiceActive()) setCurrentMeasure(null);
+  playing = !!msg.playing;
+  renderListen();
   connected = !!(s.bridge && s.midi_in);
   renderTiles();
 }
@@ -905,6 +931,7 @@ function handle(msg) {
     case "extra": flashKey(msg.midi, "extra"); break;
     case "pass_done": onPassDone(msg); break;
     case "next": onNext(msg); break;
+    case "play_pos": onPlayPos(msg); break;
     case "error": console.warn(msg.message); renderPracticeStatus(translateError(msg.message)); break;
   }
 }
@@ -915,6 +942,8 @@ const ERRORS_PL = {
   "the RPi bridge is not connected": "RPi nie jest połączone.",
   "could not reach the RPi bridge": "Nie udało się połączyć z RPi.",
   "no song selected": "Najpierw wybierz utwór.",
+  "unknown catalog entry": "Nie ma takiej pozycji w katalogu.",
+  "hands must be one of ['both', 'left', 'right']": "Nieznany wybór ręki.",
 };
 const translateError = (m) => ERRORS_PL[m] || m;
 
@@ -932,6 +961,9 @@ function connect() {
     setChip("st-bridge", null); setChip("st-in", null); setChip("st-out", null);
     releaseAll();
     connected = false;
+    if (playing && !practiceActive()) setCurrentMeasure(null);
+    playing = false;
+    renderListen();
     renderTiles();
     setTimeout(connect, 1500);
   };

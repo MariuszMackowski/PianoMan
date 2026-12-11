@@ -1,0 +1,13 @@
+title: The Entertainer (początek)
+composer: S. Joplin
+category: Klasyka
+time: 2/4
+key: 0
+tempo: 60
+pickup: yes
+RH: d4/16 d#4
+    | e4/16 c5/8 e4/16 c5/8 e4/16 c5/16~ | c5/4 c5/16 d5 d#5 e5 | c5/16 d5 e5/8 b4/16 d5/8 c5/16~ | c5/4 r/8 d4/16 d#4
+    | e4/16 c5/8 e4/16 c5/8 e4/16 c5/16~ | c5/4. a4/16 g4 | f#4/16 a4 c5 e5/8 d5/16 c5 a4 | d5/4.
+LH: r/8
+    | c3/4 g2 | c3/4 g2 | g2/4 b2 | c3/4 r
+    | c3/4 g2 | a2/4 a2 | d3/4 d3 | g2/4.

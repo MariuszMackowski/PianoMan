@@ -1,0 +1,12 @@
+title: W grocie Króla Gór
+composer: E. Grieg
+category: Klasyka
+time: 4/4
+key: 2
+tempo: 90
+RH: b3/8 c#4 d4 e4 f#4 d4 f#4/4 | e#4/8 c#4 e#4/4 e4/8 c4 e4/4
+    | b3/8 c#4 d4 e4 f#4 d4 f#4 b4 | a4/8 f#4 d4 f#4 a4/2
+    | f#4/8 g#4 a#4 b4 c#5 a#4 c#5/4 | d5/8 a#4 d5/4 c#5/8 a#4 c#5/4
+    | f#4/8 g#4 a#4 b4 c#5 a#4 c#5/4 | d5/8 a#4 d5/4 c#5/2
+LH: b2/4 f#2 b2 f#2 | b2/4 f#2 b2 f#2 | b2/4 f#2 b2 f#2 | b2/4 f#2 b2 f#2
+    | f#2/4 c#3 f#2 c#3 | f#2/4 c#3 f#2 c#3 | f#2/4 c#3 f#2 c#3 | f#2/4 c#3 f#2 c#3

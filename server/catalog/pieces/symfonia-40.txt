@@ -1,0 +1,13 @@
+title: Symfonia g-moll nr 40 (początek)
+composer: W. A. Mozart
+category: Klasyka
+time: 4/4
+key: -2
+tempo: 120
+pickup: yes
+RH: eb5/8 d5
+    | d5/4 eb5/8 d5 d5/4 eb5/8 d5 | d5/4 bb5 r bb5/8 a5 | g5/4 g5/8 f5 eb5/4 eb5/8 d5 | c5/4 c5 r d5/8 c5
+    | c5/4 d5/8 c5 c5/4 d5/8 c5 | c5/4 a5 r a5/8 g5 | f#5/4 f#5/8 eb5 d5/4 d5/8 c5 | bb4/4 bb4 r
+LH: r/4
+    | g2/2 d3 | g2/2 d3 | c3/2 c3 | d3/2 d3
+    | d3/2 a2 | d3/2 d3 | d3/2 d3 | g2/2.
