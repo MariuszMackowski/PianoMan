@@ -359,7 +359,6 @@ function renderCatalog() {
     (level) => setCatFilter({ level }));
   chipRow($("cat-hands"), [[null, "Każda ręka"], ...Object.entries(HANDS_PL)], catFilter.hands,
     (hands) => setCatFilter({ hands }));
-  $("cat-upload").hidden = catFilter.category !== "Moje";
 
   const byId = new Map(catalog.items.map((i) => [i.id, i]));
   const recommended = new Set(catalog.recommended);

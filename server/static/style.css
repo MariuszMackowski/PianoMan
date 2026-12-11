@@ -257,7 +257,6 @@ label.check { display: flex; align-items: center; gap: 6px; }
 .catalog[hidden] { display: none; }
 .cat-head { display: flex; align-items: center; gap: 10px; padding: 12px 16px 6px; }
 .cat-head h2 { margin: 0; flex: 1; font-size: 18px; color: var(--text); text-transform: none; letter-spacing: 0; }
-.cat-upload[hidden] { display: none; }
 .cat-filters { display: flex; flex-direction: column; gap: 6px; padding: 4px 16px 10px; border-bottom: 1px solid var(--line); }
 .chips { display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; }
 .chips button {
