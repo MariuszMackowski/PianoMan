@@ -4,7 +4,9 @@ import re
 import secrets
 from pathlib import Path
 
+from .difficulty import level
 from .musicxml import parse_meta, unpack
+from .score import parse_score
 
 MAX_UPLOAD_BYTES = 20 * 1024 * 1024
 
@@ -45,10 +47,51 @@ class SongStore:
         stem = re.sub(r"\.(mxl|musicxml|xml)$", "", Path(filename).name, flags=re.I) or "song"
         meta = parse_meta(xml, fallback_title=stem)
         song_id = secrets.token_hex(4)
-        (self.dir / f"{song_id}.musicxml").write_bytes(xml)
-        self.songs[song_id] = {"id": song_id, "filename": Path(filename).name, "selection": None, **meta}
-        self._save_index()
+        self._write(song_id, xml, {"filename": Path(filename).name, "selection": None,
+                                   "level": _level(xml, meta.get("tempo")), **meta})
         return self.songs[song_id]
+
+    def add_catalog(self, entry):
+        """Copy a catalog entry into the library once; later calls refresh it if the piece changed.
+
+        The copy keeps the entry's id, so its practice history survives deleting and reopening it.
+        """
+        song = self.find_catalog(entry.id)
+        song_id = entry.id
+        path = self.dir / f"{song_id}.musicxml"
+        if song and path.exists() and path.read_bytes() == entry.xml:
+            return song
+        meta = parse_meta(entry.xml, fallback_title=entry.title)
+        selection = song.get("selection") if song else None
+        if selection and selection["end"] >= meta["measures"]:
+            selection = None
+        self._write(song_id, entry.xml, {"filename": f"{entry.id}.musicxml", "catalog_id": entry.id,
+                                         "selection": selection, "level": entry.level, **meta})
+        return self.songs[song_id]
+
+    def find_catalog(self, catalog_id):
+        song = self.songs.get(catalog_id)
+        return song if song and song.get("catalog_id") == catalog_id else None
+
+    def uploads(self):
+        """Songs the user uploaded (not copies of catalog entries), with a level computed if missing."""
+        changed = False
+        for song in self.songs.values():
+            if song.get("catalog_id") or "level" in song:
+                continue
+            try:
+                song["level"] = _level(self.score_path(song["id"]).read_bytes(), song.get("tempo"))
+            except OSError:
+                song["level"] = None
+            changed = True
+        if changed:
+            self._save_index()
+        return [s for s in self.list() if not s.get("catalog_id")]
+
+    def _write(self, song_id, xml, fields):
+        (self.dir / f"{song_id}.musicxml").write_bytes(xml)
+        self.songs[song_id] = {"id": song_id, **fields}
+        self._save_index()
 
     def delete(self, song_id):
         if self.songs.pop(song_id, None) is None:
@@ -70,3 +113,11 @@ class SongStore:
         song["selection"] = selection
         self._save_index()
         return song
+
+
+def _level(xml, tempo):
+    """Difficulty for the catalog; None when the score cannot be analysed (it still opens)."""
+    try:
+        return level(parse_score(xml), float(tempo or 80))
+    except Exception:  # odd but loadable files (decimal durations, divisions=0) just get no level
+        return None

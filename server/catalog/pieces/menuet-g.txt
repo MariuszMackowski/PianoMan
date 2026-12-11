@@ -1,0 +1,14 @@
+title: Menuet G-dur
+composer: Ch. Petzold
+category: Klasyka
+time: 3/4
+key: 1
+tempo: 100
+RH: d5/4 g4/8 a4 b4 c5 | d5/4 g4 g4 | e5/4 c5/8 d5 e5 f#5 | g5/4 g4 g4
+    | c5/4 d5/8 c5 b4 a4 | b4/4 c5/8 b4 a4 g4 | f#4/4 g4/8 a4 b4 g4 | a4/2.
+    | d5/4 g4/8 a4 b4 c5 | d5/4 g4 g4 | e5/4 c5/8 d5 e5 f#5 | g5/4 g4 g4
+    | c5/4 d5/8 c5 b4 a4 | b4/4 c5/8 b4 a4 g4 | a4/4 b4/8 a4 g4 f#4 | g4/2.
+LH: [g3 b3 d4]/2 a3/4 | b3/2. | c4/2. | b3/2.
+    | a3/2. | g3/2. | d4/4 b3 g3 | d4/4 d3/8 c4 b3 a3
+    | b3/2 a3/4 | g3/4 b3 g3 | c4/2. | b3/4 c4/8 b3 a3 g3
+    | a3/2 f#3/4 | g3/2 b3/4 | c4/4 d4 d3 | g3/2 g2/4

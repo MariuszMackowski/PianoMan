@@ -1,0 +1,17 @@
+title: Greensleeves
+composer: tradycyjna
+category: Melodie
+time: 3/4
+key: 0
+tempo: 90
+pickup: yes
+RH: a4/4
+    | c5/2 d5/4 | e5/4. f5/8 e5/4 | d5/2 b4/4 | g4/4. a4/8 b4/4
+    | c5/2 a4/4 | a4/4. g#4/8 a4/4 | b4/2 g#4/4 | e4/2 a4/4
+    | c5/2 d5/4 | e5/4. f5/8 e5/4 | d5/2 b4/4 | g4/4. a4/8 b4/4
+    | c5/4. b4/8 a4/4 | g#4/4. f#4/8 g#4/4 | a4/2
+LH: r/4
+    | a2/2. | c3/2. | g2/2. | e2/2.
+    | a2/2. | e2/2. | e2/2. | a2/2.
+    | a2/2. | c3/2. | g2/2. | e2/2.
+    | a2/2. | e2/2. | a2/2

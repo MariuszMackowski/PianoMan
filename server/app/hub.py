@@ -36,8 +36,9 @@ def validate_metronome(command):
 
 
 class Hub:
-    def __init__(self, store=None):
+    def __init__(self, store=None, catalog=None):
         self.store = store
+        self.catalog = catalog or {}
         self.song_id = None
         self.browsers = set()
         self.bridge_writer = None
@@ -153,6 +154,7 @@ class Hub:
             "metronome_stop": self._cmd_metronome,
             "metronome_config": self._cmd_metronome,
             "select_song": self._cmd_select_song,
+            "open_catalog": self._cmd_open_catalog,
             "set_selection": self._cmd_set_selection,
             "practice_start": self._cmd_practice_start,
             "practice_stop": self._cmd_practice_stop,
@@ -169,6 +171,19 @@ class Hub:
         if song_id != self.song_id:
             await self._cmd_practice_stop({})
         self.song_id = song_id
+
+    async def _cmd_open_catalog(self, command):
+        """Copy a catalog entry into the library if needed, select it and set its tempo and metre."""
+        entry = self.catalog.get(command.get("id"))
+        if entry is None or not self.store:
+            raise ValueError("unknown catalog entry")
+        song = self.store.add_catalog(entry)
+        await self._cmd_select_song({"id": song["id"]})
+        if self.practice.active:  # reopening the song being practised keeps its run and tempo
+            return
+        bpm = round(entry.tempo * entry.beat_type / 4)  # the metronome counts the time signature's beat
+        await self._cmd_metronome({"type": "metronome_config", "bpm": bpm, "beats": entry.beats,
+                                   "volume": self.metronome["volume"]})
 
     async def _cmd_set_selection(self, command):
         if not self.song_id:

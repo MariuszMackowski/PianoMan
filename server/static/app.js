@@ -193,6 +193,14 @@ async function uploadSong(file) {
   }
   const created = await res.json();
   send({ type: "select_song", id: created.id });
+  return true;
+}
+
+async function deleteSong(id, title, fromCatalog = false) {
+  if (!confirm(`Usunąć „${title}” z biblioteki?`)) return;
+  const res = await fetch(`/api/songs/${id}`, { method: "DELETE" }).catch(() => null);
+  if (!res || !res.ok) alert("Nie udało się usunąć utworu.");
+  else if (fromCatalog) refreshCatalog();
 }
 
 function bindSongs() {
@@ -202,11 +210,184 @@ function bindSongs() {
     e.target.value = "";
     if (file) uploadSong(file);
   });
-  $("song-delete").addEventListener("click", async () => {
-    if (song && confirm(`Usunąć „${song.title}” z biblioteki?`)) {
-      const res = await fetch(`/api/songs/${song.id}`, { method: "DELETE" }).catch(() => null);
-      if (!res || !res.ok) alert("Nie udało się usunąć utworu.");
-    }
+  $("song-delete").addEventListener("click", () => { if (song) deleteSong(song.id, song.title); });
+}
+
+// --- catalog ----------------------------------------------------------------
+
+const LEVELS = [1, 2, 3, 4, 5];
+const HANDS_PL = { rh: "prawa ręka", lh: "lewa ręka", both: "obie ręce" };
+const ALL = "Wszystko";
+let catalog = { items: [], categories: [], recommended: [] };
+let catFilter = { category: ALL, level: null, hands: null, ...savedCatalogFilter() };
+
+function savedCatalogFilter() {
+  try {
+    const saved = JSON.parse(localStorage.getItem("catalogFilter") || "{}");
+    return saved && typeof saved === "object" ? saved : {};
+  } catch (e) {
+    return {};
+  }
+}
+
+function escapeHtml(text) {
+  return String(text ?? "").replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+}
+
+async function openCatalog() {
+  $("catalog").hidden = false;
+  closeSheet();
+  await refreshCatalog();
+}
+
+function closeCatalog() {
+  $("catalog").hidden = true;
+}
+
+async function refreshCatalog() {
+  try {
+    const res = await fetch("/api/catalog");
+    if (!res.ok) throw new Error(res.status);
+    catalog = await res.json();
+  } catch (e) {
+    $("cat-list").innerHTML = `<div class="cat-empty">Nie udało się wczytać katalogu (${escapeHtml(e.message)}).</div>`;
+    return;
+  }
+  renderCatalog();
+}
+
+function chipRow(el, options, current, onPick) {
+  el.innerHTML = "";
+  for (const [value, label] of options) {
+    const b = document.createElement("button");
+    b.textContent = label;
+    b.classList.toggle("on", value === current);
+    b.addEventListener("click", () => onPick(value));
+    el.appendChild(b);
+  }
+}
+
+function setCatFilter(change) {
+  catFilter = { ...catFilter, ...change };
+  localStorage.setItem("catalogFilter", JSON.stringify(catFilter));
+  renderCatalog();
+}
+
+function catalogMatches(item) {
+  const f = catFilter;
+  return (f.category === ALL || item.category === f.category)
+    && (f.level == null || item.level === f.level)
+    && (f.hands == null || item.hands === f.hands);
+}
+
+function levelHtml(level) {
+  if (!level) return '<span class="level"><span class="off">poziom ?</span></span>';
+  const dots = LEVELS.map((l) => (l <= level ? "●" : '<span class="off">●</span>')).join("");
+  return `<span class="level" title="Poziom ${level} z 5">${dots}</span>`;
+}
+
+/** Stars count only full runs (whole piece, all its hands); practised fragments just show their best. */
+function starsHtml(progress) {
+  if (!progress || !progress.passes) return "";
+  const best = progress.best;
+  if (!best) return `<span class="stars"><span class="best" title="Najlepszy wynik we fragmentach">fragmenty ${progress.best_any}%</span></span>`;
+  const stars = best >= 90 ? 3 : best >= 75 ? 2 : best >= 50 ? 1 : 0;
+  return `<span class="stars" title="Najlepszy wynik za cały utwór">${"★".repeat(stars)}${"☆".repeat(3 - stars)}`
+    + `<span class="best">${best}%</span></span>`;
+}
+
+function catalogCard(item, recommended) {
+  const card = document.createElement("div");
+  card.className = "cat-card";
+  card.classList.toggle("current", !!song && song.id === item.song_id);
+  card.classList.toggle("recommended", recommended);
+  const sub = [item.composer, item.category === "Ćwiczenia" ? null : item.group !== item.category ? item.group : null]
+    .filter(Boolean).join(" · ");
+  const hands = item.hands ? HANDS_PL[item.hands] : null;
+  card.innerHTML = `<button class="cat-open">
+    <span class="cat-title">${escapeHtml(item.title)}</span>
+    ${sub ? `<span class="cat-sub">${escapeHtml(sub)}</span>` : ""}
+    <span class="cat-meta">${levelHtml(item.level)}
+      ${hands ? `<span>${hands}</span>` : ""}<span>${item.measures} t.</span>${starsHtml(item.progress)}</span>
+  </button>`;
+  card.querySelector(".cat-open").addEventListener("click", () => {
+    send(item.kind === "upload" ? { type: "select_song", id: item.id } : { type: "open_catalog", id: item.id });
+    closeCatalog();
+  });
+  if (item.kind === "upload") {
+    const del = document.createElement("button");
+    del.className = "cat-delete";
+    del.textContent = "✕";
+    del.title = "Usuń z biblioteki";
+    del.setAttribute("aria-label", `Usuń „${item.title}” z biblioteki`);
+    del.addEventListener("click", () => deleteSong(item.id, item.title, true));
+    card.appendChild(del);
+  }
+  return card;
+}
+
+function renderCatalog() {
+  const categories = [ALL, ...catalog.categories];
+  if (!categories.includes(catFilter.category)) catFilter.category = ALL;
+  chipRow($("cat-categories"), categories.map((c) => [c, c]), catFilter.category,
+    (category) => setCatFilter({ category }));
+  chipRow($("cat-levels"), [[null, "Każdy poziom"], ...LEVELS.map((l) => [l, `Poziom ${l}`])], catFilter.level,
+    (level) => setCatFilter({ level }));
+  chipRow($("cat-hands"), [[null, "Każda ręka"], ...Object.entries(HANDS_PL)], catFilter.hands,
+    (hands) => setCatFilter({ hands }));
+  $("cat-upload").hidden = catFilter.category !== "Moje";
+
+  const byId = new Map(catalog.items.map((i) => [i.id, i]));
+  const recommended = new Set(catalog.recommended);
+  const next = $("cat-next");
+  next.innerHTML = "";
+  if (catFilter.category === ALL && recommended.size) {
+    next.innerHTML = '<div class="cat-next-label">Co dalej</div>';
+    const grid = document.createElement("div");
+    grid.className = "cat-grid";
+    for (const id of catalog.recommended) if (byId.has(id)) grid.appendChild(catalogCard(byId.get(id), true));
+    next.appendChild(grid);
+  }
+
+  const list = $("cat-list");
+  list.innerHTML = "";
+  const items = catalog.items.filter(catalogMatches)
+    .sort((a, b) => (a.level || 9) - (b.level || 9) || a.title.localeCompare(b.title, "pl"));
+  if (!items.length) {
+    list.innerHTML = catFilter.category === "Moje"
+      ? '<div class="cat-empty">Nie masz jeszcze własnych utworów. Wgraj plik MusicXML przyciskiem „+ Wgraj”.</div>'
+      : '<div class="cat-empty">Nic nie pasuje do filtrów.</div>';
+    return;
+  }
+  const groups = new Map();
+  for (const item of items) {
+    const key = `${item.category} · ${item.group}`;
+    if (!groups.has(key)) groups.set(key, { title: item.group, items: [] });
+    groups.get(key).items.push(item);
+  }
+  const order = (key) => catalog.categories.indexOf(key.split(" · ")[0]);
+  for (const key of [...groups.keys()].sort((a, b) => order(a) - order(b))) {
+    const g = groups.get(key);
+    const h = document.createElement("div");
+    h.className = "cat-group";
+    h.textContent = `${g.title} (${g.items.length})`;
+    const grid = document.createElement("div");
+    grid.className = "cat-grid";
+    g.items.forEach((item) => grid.appendChild(catalogCard(item, false)));
+    list.append(h, grid);
+  }
+}
+
+function bindCatalog() {
+  $("catalog-open").addEventListener("click", openCatalog);
+  $("song-catalog").addEventListener("click", openCatalog);
+  $("m-catalog").addEventListener("click", openCatalog);
+  $("catalog-close").addEventListener("click", closeCatalog);
+  document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !$("catalog").hidden) closeCatalog(); });
+  $("cat-upload-input").addEventListener("change", async (e) => {
+    const file = e.target.files[0];
+    e.target.value = "";
+    if (file && await uploadSong(file)) closeCatalog();
   });
 }
 
@@ -254,6 +435,7 @@ async function loadScore(s) {
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const xml = await res.text();
     if (token !== loadToken) return;
+    osmd.setOptions({ autoBeam: !!s.catalog_id });  // catalog pieces are written without beams
     await osmd.load(xml);
     if (token !== loadToken) return;
     renderScore();
@@ -762,5 +944,6 @@ bindSongs();
 bindSheet();
 bindPractice();
 bindTiles();
+bindCatalog();
 renderBeatDots(4);
 connect();

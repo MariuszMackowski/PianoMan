@@ -1,0 +1,17 @@
+title: Amazing Grace
+composer: tradycyjna
+category: Melodie
+time: 3/4
+key: 0
+tempo: 80
+pickup: yes
+RH: g3/4
+    | c4/2 e4/8 c4 | e4/2 d4/4 | c4/2 a3/4 | g3/2 g3/4
+    | c4/2 e4/8 c4 | e4/2 d4/4 | g4/2. | g4/2 e4/4
+    | g4/2 e4/8 c4 | e4/2 d4/4 | c4/2 a3/4 | g3/2 g3/4
+    | c4/2 e4/8 c4 | e4/2 d4/4 | c4/2
+LH: r/4
+    | c3/2. | c3/2. | f2/2. | c3/2.
+    | c3/2. | g2/2. | g2/2. | c3/2.
+    | c3/2. | c3/2. | f2/2. | c3/2.
+    | c3/2. | g2/2. | c3/2

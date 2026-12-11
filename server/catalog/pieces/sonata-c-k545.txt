@@ -1,0 +1,9 @@
+title: Sonata C-dur KV 545 (początek)
+composer: W. A. Mozart
+category: Klasyka
+time: 4/4
+key: 0
+tempo: 110
+lh_clef: G
+RH: c5/2 e5/4 g5 | b4/4. c5/16 d5 c5/2 | a5/2 g5/4 c6 | g5/4 f5/8 e5 f5/2
+LH: c4/8 g4 e4 g4 c4 g4 e4 g4 | d4/8 g4 f4 g4 c4 g4 e4 g4 | c4/8 a4 f4 a4 c4 g4 e4 g4 | b3/8 g4 d4 g4 c4 g4 f4 g4

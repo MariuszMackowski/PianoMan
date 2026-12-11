@@ -9,6 +9,7 @@ from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconn
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
+from .catalog import listing, load_catalog
 from .hub import Hub
 from .musicxml import ScoreError
 from .songs import MAX_UPLOAD_BYTES, SongStore
@@ -21,7 +22,7 @@ STATIC_DIR = Path(__file__).resolve().parent.parent / "static"
 SONGS_DIR = Path(os.environ.get("SONGS_DIR", "/data/songs"))
 
 store = SongStore(SONGS_DIR)
-hub = Hub(store)
+hub = Hub(store, load_catalog())
 
 
 @asynccontextmanager
@@ -71,6 +72,11 @@ async def upload_song(request: Request, filename: str):
         raise HTTPException(400, str(exc)) from exc
     await hub.songs_changed()
     return song
+
+
+@app.get("/api/catalog")
+async def catalog():
+    return listing(hub.catalog, store, hub.practice.history_path)
 
 
 @app.get("/api/songs/{song_id}/score")

@@ -9,7 +9,10 @@
 </head>
 <body>
   <header>
-    <h1>Pianoman</h1>
+    <div class="brand">
+      <h1>Pianoman</h1>
+      <button id="catalog-open" class="primary">Katalog</button>
+    </div>
     <div class="status">
       <span class="chip" id="st-server">serwer</span>
       <span class="chip" id="st-bridge">RPi</span>
@@ -21,7 +24,7 @@
   <!-- Phone layout: tiles on top, one-line score in the middle, compact keyboard at the bottom.
        Each tile either acts directly or opens one of the panels below as a bottom sheet. -->
   <nav class="tiles" id="tiles">
-    <button class="tile tile-song" data-open="songs">
+    <button class="tile tile-song" id="m-catalog">
       <span class="tile-label">Utwór <i class="conn" id="m-conn"></i></span>
       <span class="tile-value" id="m-song">—</span>
     </button>
@@ -58,6 +61,7 @@
       <h2>Utwór</h2>
       <div class="row">
         <select id="song-select" class="grow-input"><option value="">— wybierz —</option></select>
+        <button id="song-catalog">Katalog</button>
         <label class="button" title="Wgraj MusicXML (.mxl, .musicxml, .xml)">
           Wgraj<input id="upload" type="file" accept=".mxl,.musicxml,.xml" hidden>
         </label>
@@ -137,6 +141,26 @@
       <div id="sheet"></div>
       <div id="measure-layer"></div>
       <div class="empty" id="sheet-empty">Wybierz albo wgraj utwór (MusicXML).</div>
+    </div>
+  </section>
+
+  <!-- Catalog: built-in pieces and drills plus the user's uploads, full screen on every device. -->
+  <section class="catalog" id="catalog" hidden>
+    <div class="cat-head">
+      <h2>Katalog</h2>
+      <label class="button cat-upload" id="cat-upload" title="Wgraj MusicXML (.mxl, .musicxml, .xml)">
+        + Wgraj<input id="cat-upload-input" type="file" accept=".mxl,.musicxml,.xml" hidden>
+      </label>
+      <button id="catalog-close" aria-label="Zamknij">✕</button>
+    </div>
+    <div class="cat-filters">
+      <div class="chips" id="cat-categories"></div>
+      <div class="chips" id="cat-levels"></div>
+      <div class="chips" id="cat-hands"></div>
+    </div>
+    <div class="cat-body" id="cat-body">
+      <div class="cat-next" id="cat-next"></div>
+      <div id="cat-list"></div>
     </div>
   </section>
 

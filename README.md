@@ -15,6 +15,10 @@ The UI is in Polish.
 |---|---|
 | ![Phone settings sheet](docs/screenshots/phone-settings.png) | ![Phone landscape](docs/screenshots/phone-landscape.png) |
 
+| Catalog | Catalog on the phone |
+|---|---|
+| ![Catalog](docs/screenshots/catalog-desktop.png) | ![Catalog on the phone](docs/screenshots/catalog-phone.png) |
+
 ## Features
 
 - **Live scoring** of what you play against a MusicXML score (`.mxl`, `.musicxml`, `.xml`,
@@ -28,6 +32,10 @@ The UI is in Polish.
 - **Practice a fragment:** tap the first and last measure to select a range, then loop it.
   Each pass gets a score, and the history is saved to `data/history.jsonl`.
 - **Right hand, left hand or both.**
+- **Built-in catalog** with filters by category, level (1–5) and hand: generated drills
+  (five-finger positions, scales, broken chords, chord progressions, rhythm) and short classical
+  pieces and melodies. Each card shows your best score, and a "Co dalej" (what next) row suggests
+  pieces just above the level you have mastered. Your own uploads appear under "Moje".
 - **Metronome played by the Pi's own synth:** the clicks and your notes share one clock, so the
   timing scores are not affected by network delay. The tempo and time signature can be taken from
   the score.
@@ -103,6 +111,28 @@ patches:
     10: TimGM6mb.sf2:128:000
 ```
 
+## Catalog
+
+Pieces live in `server/catalog/pieces/*.txt` in a compact text notation, which
+`app/notation.py` turns into MusicXML when the server starts:
+
+```
+title: Menuet G-dur
+composer: Ch. Petzold
+category: Klasyka
+time: 3/4
+key: 1            # fifths: 1 = G major, -1 = F major
+tempo: 100        # quarter notes per minute
+RH: d5/4-5 g4/8 a4 b4 c5 | d5/4 g4 g4 | ...
+LH: [g3 b3 d4]/2 a3/4 | b3/2. | ...
+```
+
+Notes are `c4`, `f#3` or `bb2`, a rest is `r`, and a chord is `[c3 e3 g3]`. A duration such as
+`/4` or `/8.` applies until the next one. `-3` adds a fingering, `~` ties into the next note,
+and `(3 a/8 b c)` is a triplet. Every measure must add up to the time signature, so rhythm typos
+are caught on load. The drills are generated in `app/exercises.py`, and `app/difficulty.py`
+estimates each level from tempo, hands, chords, hand span, black keys and rhythm.
+
 ## Tests
 
 ```bash
@@ -110,10 +140,13 @@ docker compose exec server python -m pytest -q
 ```
 
 The tests cover MusicXML parsing (chords, voices, ties, pickup measures), timed and wait-mode
-scoring, the hub's message routing, and the bridge's MIDI parsing.
+scoring, the hub's message routing, the catalog notation and listing, and the bridge's MIDI
+parsing.
 
 ## Limitations
 
 - Only the moment you press a key is scored, not how long you hold it.
 - Repeats are played straight through as written, and only the first tempo marking is used.
 - Using the keyboard's octave shift makes every note count as wrong.
+- The catalog pieces are short, simplified arrangements typed in by hand. Their rhythm is checked
+  automatically, but a wrong pitch can slip through.
