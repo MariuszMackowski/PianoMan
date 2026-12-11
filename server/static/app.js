@@ -1,0 +1,766 @@
+"use strict";
+
+const LOW_NOTE = 36;   // C2 — Keystation 61 range without octave shift
+const HIGH_NOTE = 96;  // C7
+const NAMES = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
+const BLACK = new Set([1, 3, 6, 8, 10]);
+const HISTORY_SIZE = 24;
+const OSMD_UNIT_PX = 10;  // OSMD layout unit at zoom 1
+const STAFF_HEIGHT = 4;   // OSMD units between the top and bottom staff line
+const STAFF_MARGIN = 2;
+
+const $ = (id) => document.getElementById(id);
+const noteName = (n) => NAMES[n % 12] + (Math.floor(n / 12) - 1);
+
+const held = new Set();
+let socket = null;
+let metronome = { running: false, bpm: 80, beats: 4, volume: 90 };
+let songs = [];
+let song = null;          // current song metadata (incl. selection) from the server
+let loadedSongId = null;  // song currently rendered by OSMD
+let selectionAnchor = null;
+let osmd = null;
+
+// --- keyboard ---------------------------------------------------------------
+
+const keyEls = new Map();
+
+function buildKeyboard() {
+  const board = $("keyboard");
+  const whites = [];
+  for (let n = LOW_NOTE; n <= HIGH_NOTE; n++) if (!BLACK.has(n % 12)) whites.push(n);
+  const w = 100 / whites.length;
+  let whiteIndex = 0;
+  for (let n = LOW_NOTE; n <= HIGH_NOTE; n++) {
+    const el = document.createElement("div");
+    if (BLACK.has(n % 12)) {
+      el.className = "key black";
+      el.style.left = `${whiteIndex * w - w * 0.3}%`;
+      el.style.width = `${w * 0.6}%`;
+    } else {
+      el.className = "key white";
+      el.style.left = `${whiteIndex * w}%`;
+      el.style.width = `${w}%`;
+      if (n % 12 === 0) el.innerHTML = `<span class="label">${noteName(n)}</span>`;
+      whiteIndex++;
+    }
+    board.appendChild(el);
+    keyEls.set(n, el);
+  }
+}
+
+function setKey(note, down) {
+  const el = keyEls.get(note);
+  if (el) el.classList.toggle("down", down);
+}
+
+function renderHeld() {
+  const notes = [...held].sort((a, b) => a - b).map(noteName);
+  $("held").textContent = notes.length ? notes.join(" ") : "—";
+}
+
+function pushHistory(note) {
+  const box = $("history");
+  const span = document.createElement("span");
+  span.textContent = noteName(note);
+  box.prepend(span);
+  while (box.children.length > HISTORY_SIZE) box.lastChild.remove();
+}
+
+function releaseAll() {
+  held.forEach((n) => setKey(n, false));
+  held.clear();
+  renderHeld();
+  $("pedal").classList.remove("on");
+}
+
+// --- metronome --------------------------------------------------------------
+
+function buildBeatsSelect() {
+  const sel = $("beats");
+  for (let i = 1; i <= 12; i++) {
+    const opt = document.createElement("option");
+    opt.value = String(i);
+    opt.textContent = i === 1 ? "bez akcentu" : `${i} na takt`;
+    sel.appendChild(opt);
+  }
+  sel.value = "4";
+}
+
+function renderBeatDots(beats) {
+  const box = $("beat-dots");
+  if (box.children.length === beats) return;
+  box.innerHTML = "";
+  for (let i = 0; i < beats; i++) {
+    const dot = document.createElement("div");
+    dot.className = "dot" + (i === 0 && beats > 1 ? " accent" : "");
+    box.appendChild(dot);
+  }
+}
+
+function flashBeat(beat) {
+  const dots = $("beat-dots").children;
+  for (let i = 0; i < dots.length; i++) dots[i].classList.toggle("lit", i === beat);
+  setTimeout(() => dots[beat] && dots[beat].classList.remove("lit"), 120);
+  flashTileBeat(beat);
+}
+
+function renderMetronome() {
+  const btn = $("metro-toggle");
+  btn.textContent = metronome.running ? "Stop" : "Start";
+  btn.classList.toggle("running", metronome.running);
+  if (document.activeElement !== $("bpm")) $("bpm").value = Math.round(metronome.bpm);
+  $("beats").value = String(metronome.beats);
+  $("volume").value = metronome.volume;
+  renderBeatDots(metronome.beats);
+  renderTiles();
+}
+
+function readControls() {
+  return {
+    bpm: Math.min(300, Math.max(20, Number($("bpm").value) || 80)),
+    beats: Number($("beats").value),
+    volume: Number($("volume").value),
+  };
+}
+
+/** Settings live on the server so every device shows the same; a running metronome picks them up at once. */
+function sendMetronomeConfig() {
+  send({ type: "metronome_config", ...readControls() });
+}
+
+/** Clicks per minute and per bar for the song: one click per beat-type note (eighths in 6/8). */
+function songMetronome(s) {
+  const quarterTempo = s.tempo || 80;
+  return { bpm: Math.round(quarterTempo * (s.beat_type / 4)), beats: Math.max(1, Math.min(12, s.beats)) };
+}
+
+function bindMetronome() {
+  $("metro-toggle").addEventListener("click", () =>
+    send(metronome.running ? { type: "metronome_stop" } : { type: "metronome_start", ...readControls() })
+  );
+  document.querySelectorAll("button.step").forEach((b) =>
+    b.addEventListener("click", () => {
+      $("bpm").value = Math.min(300, Math.max(20, Number($("bpm").value) + Number(b.dataset.bpm)));
+      sendMetronomeConfig();
+    })
+  );
+  ["bpm", "beats", "volume"].forEach((id) => $(id).addEventListener("change", sendMetronomeConfig));
+  $("metro-from-song").addEventListener("click", () => {
+    if (!song) return;
+    const m = songMetronome(song);
+    $("bpm").value = m.bpm;
+    $("beats").value = String(m.beats);
+    sendMetronomeConfig();
+  });
+}
+
+// --- songs ------------------------------------------------------------------
+
+function renderSongList() {
+  const sel = $("song-select");
+  const current = song ? song.id : "";
+  sel.innerHTML = '<option value="">— wybierz —</option>';
+  for (const s of songs) {
+    const opt = document.createElement("option");
+    opt.value = s.id;
+    opt.textContent = s.composer ? `${s.title} — ${s.composer}` : s.title;
+    sel.appendChild(opt);
+  }
+  sel.value = current;
+  $("song-delete").disabled = !song;
+  $("metro-from-song").disabled = !song;
+}
+
+function renderSongMeta() {
+  if (!song) { $("song-meta").textContent = ""; return; }
+  const tempo = song.tempo ? `♩ = ${Math.round(song.tempo)}` : "tempo nieznane";
+  $("song-meta").textContent = `${song.beats}/${song.beat_type} · ${tempo} · ${song.measures} taktów`;
+}
+
+async function uploadSong(file) {
+  let res;
+  try {
+    res = await fetch(`/api/songs?filename=${encodeURIComponent(file.name)}`, { method: "POST", body: file });
+  } catch (e) {
+    alert(`Nie udało się wgrać: ${e.message}`);
+    return;
+  }
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    alert(`Nie udało się wgrać: ${err.detail || res.status}`);
+    return;
+  }
+  const created = await res.json();
+  send({ type: "select_song", id: created.id });
+}
+
+function bindSongs() {
+  $("song-select").addEventListener("change", (e) => send({ type: "select_song", id: e.target.value || null }));
+  $("upload").addEventListener("change", (e) => {
+    const file = e.target.files[0];
+    e.target.value = "";
+    if (file) uploadSong(file);
+  });
+  $("song-delete").addEventListener("click", async () => {
+    if (song && confirm(`Usunąć „${song.title}” z biblioteki?`)) {
+      const res = await fetch(`/api/songs/${song.id}`, { method: "DELETE" }).catch(() => null);
+      if (!res || !res.ok) alert("Nie udało się usunąć utworu.");
+    }
+  });
+}
+
+// --- sheet music --------------------------------------------------------------
+
+const PHONE_QUERY = window.matchMedia("(max-width: 760px), (max-height: 500px)");  // same as style.css
+const isPhone = () => PHONE_QUERY.matches;
+const PX_PER_STAFF = 100;  // rough height of one staff incl. ledger-line room, at zoom 1
+
+/** Desktop: page layout. Phone: one horizontal line scaled to the height left between tiles and keyboard. */
+function osmdZoom() {
+  if (!isPhone()) return 1.0;
+  const staves = (osmd.Sheet && osmd.Sheet.Staves && osmd.Sheet.Staves.length) || 1;
+  const height = $("sheet-wrap").clientHeight - 16;
+  return Math.min(1.1, Math.max(0.45, height / (staves * PX_PER_STAFF + 30)));
+}
+
+let loadToken = 0;
+
+function showSheetMessage(text) {
+  $("sheet").innerHTML = "";
+  $("measure-layer").innerHTML = "";
+  $("sheet-empty").textContent = text;
+  $("sheet-empty").hidden = false;
+}
+
+async function loadScore(s) {
+  const token = ++loadToken;  // a newer call makes this one stale
+  loadedSongId = s ? s.id : null;
+  selectionAnchor = null;
+  $("measure-layer").innerHTML = "";
+  if (!s) { showSheetMessage("Wybierz albo wgraj utwór (MusicXML)."); return; }
+  $("sheet-empty").hidden = true;
+  if (!osmd) {
+    osmd = new opensheetmusicdisplay.OpenSheetMusicDisplay($("sheet"), {
+      autoResize: false,
+      backend: "svg",
+      drawTitle: true,
+      drawPartNames: false,
+      drawingParameters: "compacttight",
+    });
+  }
+  try {
+    const res = await fetch(`/api/songs/${s.id}/score`);
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const xml = await res.text();
+    if (token !== loadToken) return;
+    await osmd.load(xml);
+    if (token !== loadToken) return;
+    renderScore();
+  } catch (e) {
+    if (token !== loadToken) return;
+    console.error(e);
+    loadedSongId = null;  // let the next state message retry
+    showSheetMessage(`Nie udało się wyświetlić nut: ${e.message}`);
+  }
+}
+
+function renderScore() {
+  if (!osmd || !loadedSongId) return;
+  const phone = isPhone();
+  osmd.setOptions({ renderSingleHorizontalStaffline: phone, drawTitle: !phone, drawComposer: !phone });
+  osmd.zoom = osmdZoom();
+  osmd.render();
+  buildMeasureLayer();
+  buildNoteIndex();
+  repaintMarks();
+  scrollToMeasure(currentMeasure ?? (song && song.selection ? song.selection.start : 0), false);
+}
+
+/** Keep the measure being played in view, a bit left of centre so upcoming bars show. */
+function scrollToMeasure(index, smooth = true) {
+  if (index == null) return;
+  const box = document.querySelector(`.measure-box[data-index="${index}"]`);
+  const wrap = $("sheet-wrap");
+  if (!box) return;
+  const left = box.offsetLeft - wrap.clientWidth * 0.25;
+  const top = box.offsetTop - wrap.clientHeight * 0.25;
+  wrap.scrollTo({ left: Math.max(0, left), top: isPhone() ? wrap.scrollTop : Math.max(0, top),
+                  behavior: smooth ? "smooth" : "auto" });
+}
+
+/** Transparent, clickable boxes over each measure (spanning all staves of its system). */
+function buildMeasureLayer() {
+  const layer = $("measure-layer");
+  layer.innerHTML = "";
+  const svg = $("sheet").querySelector("svg");
+  if (!svg) return;
+  const wrapEl = layer.parentElement;
+  const wrap = wrapEl.getBoundingClientRect();
+  const svgBox = svg.getBoundingClientRect();
+  // Boxes are positioned in the scrolled content, so undo the current scroll offset.
+  const offX = svgBox.left - wrap.left + wrapEl.scrollLeft;
+  const offY = svgBox.top - wrap.top + wrapEl.scrollTop;
+  const scale = OSMD_UNIT_PX * osmd.zoom;
+  osmd.GraphicSheet.MeasureList.forEach((staves, index) => {
+    const present = staves.filter(Boolean);
+    if (!present.length) return;
+    const first = present[0].PositionAndShape;
+    const last = present[present.length - 1].PositionAndShape;
+    // Staff lines span 4 units below the staff origin; a fixed margin keeps all boxes the same height.
+    const top = first.AbsolutePosition.y - STAFF_MARGIN;
+    const bottom = last.AbsolutePosition.y + STAFF_HEIGHT + STAFF_MARGIN;
+    const box = document.createElement("div");
+    box.className = "measure-box";
+    box.dataset.index = index;
+    box.style.left = `${offX + (first.AbsolutePosition.x + first.BorderLeft) * scale}px`;
+    box.style.top = `${offY + top * scale}px`;
+    box.style.width = `${(first.BorderRight - first.BorderLeft) * scale}px`;
+    box.style.height = `${(bottom - top) * scale}px`;
+    box.addEventListener("click", () => onMeasureTap(index));
+    layer.appendChild(box);
+  });
+  renderSelection();
+}
+
+/** First tap anchors a range, second tap closes it; a tap after that starts a new range. */
+function onMeasureTap(index) {
+  if (!song) return;
+  if (selectionAnchor === null) {
+    selectionAnchor = index;
+    send({ type: "set_selection", selection: { start: index, end: index } });
+  } else {
+    send({ type: "set_selection", selection: { start: selectionAnchor, end: index } });
+    selectionAnchor = null;
+  }
+}
+
+function renderSelection() {
+  const sel = song && song.selection;
+  document.querySelectorAll(".measure-box").forEach((box) => {
+    const i = Number(box.dataset.index);
+    box.classList.toggle("selected", !!sel && i >= sel.start && i <= sel.end);
+    box.classList.toggle("anchor", selectionAnchor === i);
+    box.classList.toggle("current", currentMeasure === i);
+  });
+  $("selection-clear").hidden = !sel;
+  if (!song) $("selection-info").textContent = "";
+  else if (selectionAnchor !== null) $("selection-info").textContent = `Początek: takt ${selectionAnchor + 1}. Dotknij taktu końcowego.`;
+  else if (sel) $("selection-info").textContent = sel.start === sel.end
+    ? `Ćwiczysz takt ${sel.start + 1}.`
+    : `Ćwiczysz takty ${sel.start + 1}–${sel.end + 1}.`;
+  else $("selection-info").textContent = "Dotknij taktu, żeby zacząć zaznaczanie fragmentu.";
+  renderTiles();
+}
+
+function bindSheet() {
+  $("selection-clear").addEventListener("click", () => {
+    selectionAnchor = null;
+    send({ type: "set_selection", selection: null });
+  });
+  let resizeTimer = null;
+  let lastWidth = window.innerWidth;
+  window.addEventListener("resize", () => {
+    if (window.innerWidth === lastWidth) return;  // ignore mobile toolbar height changes
+    lastWidth = window.innerWidth;
+    if (!isPhone()) closeSheet();
+    clearTimeout(resizeTimer);
+    resizeTimer = setTimeout(renderScore, 250);
+  });
+  // The phone layout also switches on height (landscape phones), which the width check above misses.
+  PHONE_QUERY.addEventListener("change", () => {
+    if (!isPhone()) closeSheet();
+    clearTimeout(resizeTimer);
+    resizeTimer = setTimeout(renderScore, 250);
+  });
+}
+
+
+// --- practice ---------------------------------------------------------------
+
+const RESULT_CLASSES = ["res-ok", "res-early", "res-late", "res-wrong", "res-missed", "res-retry", "res-next", "stale"];
+let practice = { phase: "off", expected: [], marks: {}, pass: 0, history: [], settings: {} };
+let noteIndex = new Map();   // "measure:offset:midi" -> notehead SVG elements
+let shownPass = 0;
+let shownMarks = new Map();  // note id -> result, for the pass on screen
+let staleMarks = new Map();  // results of the previous pass, shown faded until replaced
+let currentMeasure = null;
+let nextIds = [];            // wait mode: notes to play now
+let hintKeys = [];
+
+const noteKey = (measure, offsetQuarters, midi) => `${measure}:${Math.round(offsetQuarters * 1000)}:${midi}`;
+
+/** Map every drawn notehead to (measure, position in quarters, MIDI pitch), the same key the server uses. */
+function buildNoteIndex() {
+  noteIndex = new Map();
+  if (!osmd || !osmd.GraphicSheet) return;
+  osmd.GraphicSheet.MeasureList.forEach((staves, m) => {
+    for (const gm of staves) {
+      if (!gm) continue;
+      for (const se of gm.staffEntries) {
+        const offset = se.relInMeasureTimestamp.RealValue * 4;
+        for (const gve of se.graphicalVoiceEntries) {
+          for (const gn of gve.notes) {
+            const sn = gn.sourceNote;
+            if (!sn || sn.isRest() || sn.halfTone === undefined) continue;
+            let els = [];
+            try { els = gn.getNoteheadSVGs() || []; } catch (e) { /* not drawn */ }
+            if (!els.length) { const g = gn.getSVGGElement && gn.getSVGGElement(); if (g) els = [g]; }
+            const key = noteKey(m, offset, sn.halfTone + 12);
+            noteIndex.set(key, (noteIndex.get(key) || []).concat(els));
+          }
+        }
+      }
+    }
+  });
+}
+
+function noteElements(id) {
+  const n = practice.expected.find((e) => e.id === id);
+  return n ? noteIndex.get(noteKey(n.measure, n.offset, n.midi)) || [] : [];
+}
+
+function paintNote(id, result, stale = false) {
+  for (const el of noteElements(id)) {
+    el.classList.remove(...RESULT_CLASSES);
+    if (result) el.classList.add(`res-${result}`);
+    if (result && stale) el.classList.add("stale");
+  }
+}
+
+/** Wait mode: highlight the notes (and keys) to play now, unless they already carry a result. */
+function showNext(next) {
+  for (const id of nextIds) {
+    if (shownMarks.has(id)) continue;
+    if (staleMarks.has(id)) paintNote(id, staleMarks.get(id), true);
+    else paintNote(id, null);
+  }
+  hintKeys.forEach((m) => keyEls.get(m) && keyEls.get(m).classList.remove("hint"));
+  nextIds = next ? next.ids : [];
+  hintKeys = next ? next.midi : [];
+  for (const id of nextIds) if (!shownMarks.has(id)) paintNote(id, "next");
+  hintKeys.forEach((m) => keyEls.get(m) && keyEls.get(m).classList.add("hint"));
+  if (next && next.measure != null) setCurrentMeasure(next.measure);
+}
+
+function onNext(msg) {
+  showPass(msg.pass);
+  showNext(msg);
+  renderPracticeStatus();
+}
+
+/** Strip every result colour from the score; works even after the expected-note list was replaced. */
+function clearMarks() {
+  const selector = RESULT_CLASSES.map((c) => `#sheet .${c}`).join(",");
+  document.querySelectorAll(selector).forEach((el) => el.classList.remove(...RESULT_CLASSES));
+  shownMarks = new Map();
+  staleMarks = new Map();
+  nextIds = [];
+}
+
+/** A new pass fades the previous colours; each note is repainted as it gets its new result. */
+function showPass(number) {
+  if (number <= shownPass) return;
+  shownPass = number;
+  for (const [id, result] of shownMarks) paintNote(id, result, true);
+  staleMarks = shownMarks;
+  shownMarks = new Map();
+}
+
+function applyMark(msg) {
+  showPass(msg.pass);
+  if (msg.midi != null) flashKey(msg.midi, msg.result);
+  if (msg.pass === shownPass - 1 && !shownMarks.has(msg.id)) {
+    staleMarks.set(msg.id, msg.result);  // last notes of the previous pass resolve after it ends
+    paintNote(msg.id, msg.result, true);
+    return;
+  }
+  if (msg.pass !== shownPass) return;
+  shownMarks.set(msg.id, msg.result);
+  staleMarks.delete(msg.id);
+  paintNote(msg.id, msg.result);
+}
+
+function repaintMarks() {
+  for (const [id, result] of staleMarks) if (!shownMarks.has(id)) paintNote(id, result, true);
+  for (const [id, result] of shownMarks) paintNote(id, result);
+  for (const id of nextIds) if (!shownMarks.has(id)) paintNote(id, "next");
+}
+
+function flashKey(midi, result) {
+  const el = keyEls.get(midi);
+  if (!el) return;
+  const cls = `result-${result}`;
+  el.classList.add(cls);
+  setTimeout(() => el.classList.remove(cls), 350);
+}
+
+function setCurrentMeasure(index) {
+  if (index === currentMeasure) return;
+  currentMeasure = index;
+  document.querySelectorAll(".measure-box").forEach((b) =>
+    b.classList.toggle("current", Number(b.dataset.index) === index));
+  scrollToMeasure(index);
+}
+
+function practiceActive() {
+  return ["waiting", "countin", "running"].includes(practice.phase);
+}
+
+function renderPracticeStatus(extra) {
+  const texts = {
+    off: "", done: "Koniec.", waiting: "Start…", countin: "Odliczanie…",
+    running: practice.settings.mode === "wait"
+      ? `Przebieg ${shownPass + 1} · zagraj: ${hintKeys.map(noteName).join(" ")}`
+      : `Przebieg ${shownPass + 1}${currentMeasure != null ? ` · takt ${currentMeasure + 1}` : ""}`,
+  };
+  $("practice-status").textContent = extra || texts[practice.phase] || "";
+  const btn = $("practice-toggle");
+  btn.textContent = practiceActive() ? "Stop" : "Ćwicz";
+  btn.classList.toggle("running", practiceActive());
+  renderTiles();
+}
+
+function statsHtml(s) {
+  const head = `<span class="score">${s.score}%</span><span class="ok">${s.ok} dobrze</span> · `;
+  if (s.retry || (s.early + s.late + s.missed === 0 && s.extra)) {  // wait mode
+    return head + `<span class="timing">${s.retry || 0} poprawione</span> · <span class="bad">${s.extra} złych naciśnięć</span>`;
+  }
+  return head + `<span class="timing">${s.early + s.late} nierówno</span> · ` +
+    `<span class="bad">${s.wrong + s.missed} błędów</span>` + (s.extra ? ` · ${s.extra} dodatkowe` : "");
+}
+
+function renderHistory() {
+  const box = $("pass-history");
+  box.innerHTML = "";
+  for (const h of practice.history.slice(0, 10)) {
+    const li = document.createElement("li");
+    const tempo = h.bpm ? `${Math.round(h.bpm)} BPM` : "czekaj";
+    li.textContent = `${h.score}% · takty ${h.range[0] + 1}–${h.range[1] + 1} · ${tempo} · ${h.at.slice(11, 16)}`;
+    box.appendChild(li);
+  }
+}
+
+function applyPractice(p, songChanged) {
+  const restarted = p.run !== practice.run;  // every start, including restarts with new settings
+  practice = p;
+  if (practiceActive()) {
+    $("mode").value = p.settings.mode;
+    $("hands").value = p.settings.hands;
+    $("loop").checked = p.settings.loop;
+    $("tolerance").value = p.settings.tolerance_ms;
+    $("tolerance-value").textContent = `${p.settings.tolerance_ms} ms`;
+  }
+  if (restarted || songChanged || p.phase === "off") {
+    clearMarks();
+    shownPass = p.pass || 0;
+    if (p.phase === "off") setCurrentMeasure(null);
+  }
+  renderModeControls();
+  for (const [id, result] of Object.entries(p.marks || {})) {
+    if ((p.pass || 0) === shownPass && !shownMarks.has(Number(id))) {
+      shownMarks.set(Number(id), result);
+      paintNote(Number(id), result);
+    }
+  }
+  showNext(p.next);
+  if (songChanged) lastScore = null;
+  if (p.history.length) {
+    $("pass-result").innerHTML = statsHtml(p.history[0]);
+    if (!songChanged || p.history[0].song_id === (song && song.id)) lastScore = p.history[0].score;
+  }
+  renderHistory();
+  renderPracticeStatus();
+}
+
+function renderModeControls() {
+  const wait = $("mode").value === "wait";
+  $("tolerance-row").classList.toggle("disabled", wait);
+  $("tolerance").disabled = wait;
+}
+
+function practiceSettings() {
+  return {
+    mode: $("mode").value,
+    hands: $("hands").value,
+    loop: $("loop").checked,
+    tolerance_ms: Number($("tolerance").value),
+  };
+}
+
+function bindPractice() {
+  $("practice-toggle").addEventListener("click", () => {
+    if (practiceActive()) send({ type: "practice_stop" });
+    else send({ type: "practice_start", ...practiceSettings() });
+  });
+  $("tolerance").addEventListener("input", () => {
+    $("tolerance-value").textContent = `${$("tolerance").value} ms`;
+  });
+  $("mode").addEventListener("change", renderModeControls);
+  ["mode", "tolerance", "hands", "loop"].forEach((id) => $(id).addEventListener("change", () => {
+    if (practiceActive()) send({ type: "practice_start", ...practiceSettings() });  // restart with new settings
+  }));
+}
+
+function onTick(msg) {
+  flashBeat(msg.beat);
+  if (msg.phase) practice.phase = msg.phase;
+  if (msg.pass != null) showPass(msg.pass);
+  if (msg.measure != null) setCurrentMeasure(msg.measure);
+  renderPracticeStatus();
+}
+
+function onPassDone(msg) {
+  $("pass-result").innerHTML = statsHtml(msg.stats);
+  lastScore = msg.stats.score;
+  if (msg.entry) {
+    practice.history.unshift(msg.entry);
+    renderHistory();
+  }
+}
+
+
+// --- phone tiles --------------------------------------------------------------
+
+const TILE_BPM_STEP = 5;
+let lastScore = null;
+let connected = false;
+
+function openSheet(name) {
+  document.querySelectorAll("main .panel").forEach((p) => p.classList.toggle("open", p.dataset.sheet === name));
+  document.body.classList.add("sheet-open");
+}
+
+function closeSheet() {
+  document.body.classList.remove("sheet-open");
+  document.querySelectorAll("main .panel").forEach((p) => p.classList.remove("open"));
+}
+
+/** Mirror the state of the full panels onto the compact tiles. */
+function renderTiles() {
+  $("m-conn").classList.toggle("ok", connected);
+  $("m-song").textContent = song ? song.title : "— wybierz —";
+  $("m-bpm").textContent = Math.round(metronome.bpm);
+  $("m-metro-state").textContent = metronome.running ? "■" : "▶";
+  $("m-metro").classList.toggle("active", metronome.running);
+  $("m-mode-value").textContent = $("mode").value === "wait" ? "czekaj" : "w tempie";
+  $("m-practice-value").textContent = practiceActive() ? "Stop" : "Ćwicz";
+  $("m-practice").classList.toggle("running", practiceActive());
+  $("m-practice").disabled = $("practice-toggle").disabled;
+  $("m-status").textContent = $("practice-status").textContent || $("selection-info").textContent;
+  $("m-clear").hidden = !(song && song.selection) || practiceActive();
+  $("m-score").textContent = lastScore != null ? `${lastScore}%` : "";
+}
+
+function flashTileBeat(beat) {
+  const tile = $("m-metro");
+  tile.classList.add("beat");
+  tile.classList.toggle("accent", beat === 0);
+  setTimeout(() => tile.classList.remove("beat", "accent"), 120);
+}
+
+function bindTiles() {
+  document.querySelectorAll("[data-open]").forEach((el) =>
+    el.addEventListener("click", () => openSheet(el.dataset.open)));
+  $("sheet-backdrop").addEventListener("click", closeSheet);
+  $("sheet-close").addEventListener("click", closeSheet);
+  const stepBpm = (delta) => {
+    $("bpm").value = Math.min(300, Math.max(20, Number($("bpm").value) + delta));
+    sendMetronomeConfig();
+  };
+  $("m-bpm-down").addEventListener("click", () => stepBpm(-TILE_BPM_STEP));
+  $("m-bpm-up").addEventListener("click", () => stepBpm(TILE_BPM_STEP));
+  $("m-metro").addEventListener("click", () => $("metro-toggle").click());
+  $("m-practice").addEventListener("click", () => $("practice-toggle").click());
+  $("m-clear").addEventListener("click", () => $("selection-clear").click());
+  $("m-mode").addEventListener("click", () => {
+    $("mode").value = $("mode").value === "wait" ? "timed" : "wait";
+    $("mode").dispatchEvent(new Event("change"));  // same path as the full panel (restarts a running exercise)
+    renderTiles();
+  });
+}
+
+// --- connection -------------------------------------------------------------
+
+function setChip(id, ok, title) {
+  const el = $(id);
+  el.classList.toggle("on", ok === true);
+  el.classList.toggle("off", ok === false);
+  el.title = title || "";
+}
+
+function applyState(msg) {
+  const s = msg.status;
+  if (!s.bridge) releaseAll();  // note_off events lost with the bridge would leave keys lit
+  setChip("st-bridge", s.bridge);
+  setChip("st-in", s.bridge ? !!s.midi_in : null, s.midi_in);
+  setChip("st-out", s.bridge ? !!s.midi_out : null, s.midi_out);
+  metronome = msg.metronome;
+  renderMetronome();
+  songs = msg.songs;
+  song = msg.song;
+  renderSongList();
+  renderSongMeta();
+  const songChanged = (song ? song.id : null) !== loadedSongId;
+  if (songChanged) loadScore(song);
+  else renderSelection();
+  applyPractice(msg.practice, songChanged);
+  $("practice-toggle").disabled = !song || !s.bridge;
+  connected = !!(s.bridge && s.midi_in);
+  renderTiles();
+}
+
+function handle(msg) {
+  switch (msg.type) {
+    case "state": applyState(msg); break;
+    case "note_on":
+      held.add(msg.note); setKey(msg.note, true); pushHistory(msg.note); renderHeld(); break;
+    case "note_off":
+      held.delete(msg.note); setKey(msg.note, false); renderHeld(); break;
+    case "sustain": $("pedal").classList.toggle("on", msg.on); break;
+    case "tick": onTick(msg); break;
+    case "mark": applyMark(msg); break;
+    case "extra": flashKey(msg.midi, "extra"); break;
+    case "pass_done": onPassDone(msg); break;
+    case "next": onNext(msg); break;
+    case "error": console.warn(msg.message); renderPracticeStatus(translateError(msg.message)); break;
+  }
+}
+
+const ERRORS_PL = {
+  "no notes for this hand in the selected measures": "Ta ręka nie ma nut w zaznaczonych taktach.",
+  "the score has no notes to play": "W tym utworze nie ma nut do zagrania.",
+  "the RPi bridge is not connected": "RPi nie jest połączone.",
+  "could not reach the RPi bridge": "Nie udało się połączyć z RPi.",
+  "no song selected": "Najpierw wybierz utwór.",
+};
+const translateError = (m) => ERRORS_PL[m] || m;
+
+function send(obj) {
+  if (socket && socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify(obj));
+}
+
+function connect() {
+  const proto = location.protocol === "https:" ? "wss" : "ws";
+  socket = new WebSocket(`${proto}://${location.host}/ws`);
+  socket.onopen = () => setChip("st-server", true);
+  socket.onmessage = (e) => handle(JSON.parse(e.data));
+  socket.onclose = () => {
+    setChip("st-server", false);
+    setChip("st-bridge", null); setChip("st-in", null); setChip("st-out", null);
+    releaseAll();
+    connected = false;
+    renderTiles();
+    setTimeout(connect, 1500);
+  };
+}
+
+buildKeyboard();
+buildBeatsSelect();
+bindMetronome();
+bindSongs();
+bindSheet();
+bindPractice();
+bindTiles();
+renderBeatDots(4);
+connect();

@@ -1,0 +1,16 @@
+[Unit]
+Description=Pianoman MIDI bridge
+After=network-online.target tailscaled.service squishbox.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=pi
+WorkingDirectory=/home/pi/pianoman
+ExecStart=/usr/bin/python3 -u /home/pi/pianoman/bridge.py --host SERVER_HOST
+Restart=always
+RestartSec=3
+Nice=-5
+
+[Install]
+WantedBy=multi-user.target

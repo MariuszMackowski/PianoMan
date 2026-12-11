@@ -1,0 +1,148 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#14161a">
+  <title>Pianoman</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header>
+    <h1>Pianoman</h1>
+    <div class="status">
+      <span class="chip" id="st-server">serwer</span>
+      <span class="chip" id="st-bridge">RPi</span>
+      <span class="chip" id="st-in">klawiatura</span>
+      <span class="chip" id="st-out">syntezator</span>
+    </div>
+  </header>
+
+  <!-- Phone layout: tiles on top, one-line score in the middle, compact keyboard at the bottom.
+       Each tile either acts directly or opens one of the panels below as a bottom sheet. -->
+  <nav class="tiles" id="tiles">
+    <button class="tile tile-song" data-open="songs">
+      <span class="tile-label">Utwór <i class="conn" id="m-conn"></i></span>
+      <span class="tile-value" id="m-song">—</span>
+    </button>
+    <button class="tile tile-settings" data-open="practice" aria-label="Ustawienia ćwiczenia">⚙</button>
+    <div class="tile tile-tempo">
+      <button class="mini" id="m-bpm-down" aria-label="Wolniej">−</button>
+      <button class="tile-center" data-open="metronome">
+        <span class="tile-value" id="m-bpm">80</span><span class="tile-label">BPM</span>
+      </button>
+      <button class="mini" id="m-bpm-up" aria-label="Szybciej">+</button>
+    </div>
+    <button class="tile" id="m-metro">
+      <span class="tile-label">Metronom</span>
+      <span class="tile-value" id="m-metro-state">▶</span>
+    </button>
+    <button class="tile" id="m-mode">
+      <span class="tile-label">Tryb</span>
+      <span class="tile-value" id="m-mode-value">w tempie</span>
+    </button>
+    <button class="tile tile-go" id="m-practice">
+      <span class="tile-value" id="m-practice-value">Ćwicz</span>
+    </button>
+    <div class="tile-status">
+      <span id="m-status"></span>
+      <button class="mini-clear" id="m-clear" hidden aria-label="Wyczyść zaznaczenie">✕ zaznaczenie</button>
+      <span id="m-score"></span>
+    </div>
+  </nav>
+
+  <div class="sheet-backdrop" id="sheet-backdrop"></div>
+
+  <main>
+    <section class="panel songs" data-sheet="songs">
+      <h2>Utwór</h2>
+      <div class="row">
+        <select id="song-select" class="grow-input"><option value="">— wybierz —</option></select>
+        <label class="button" title="Wgraj MusicXML (.mxl, .musicxml, .xml)">
+          Wgraj<input id="upload" type="file" accept=".mxl,.musicxml,.xml" hidden>
+        </label>
+        <button id="song-delete" title="Usuń utwór z biblioteki">Usuń</button>
+      </div>
+      <div class="meta" id="song-meta"></div>
+    </section>
+
+    <section class="panel practice" data-sheet="practice">
+      <h2>Ćwiczenie</h2>
+      <div class="row">
+        <label>Tryb
+          <select id="mode">
+            <option value="timed">w tempie</option>
+            <option value="wait">czekaj na mnie</option>
+          </select>
+        </label>
+      </div>
+      <div class="row">
+        <label>Ręka
+          <select id="hands">
+            <option value="both">obie</option>
+            <option value="right">prawa</option>
+            <option value="left">lewa</option>
+          </select>
+        </label>
+        <label class="check"><input id="loop" type="checkbox" checked> w pętli</label>
+      </div>
+      <div class="row" id="tolerance-row">
+        <label class="grow">Tolerancja rytmu
+          <input id="tolerance" type="range" min="30" max="400" step="10" value="150">
+          <span id="tolerance-value" class="num">150 ms</span>
+        </label>
+      </div>
+      <div class="row">
+        <button id="practice-toggle" class="primary">Ćwicz</button>
+        <span id="practice-status" class="practice-status"></span>
+      </div>
+      <div class="pass-result" id="pass-result"></div>
+      <ol class="pass-history" id="pass-history"></ol>
+    </section>
+
+    <section class="panel metronome" data-sheet="metronome">
+      <h2>Metronom</h2>
+      <div class="row">
+        <button class="step" data-bpm="-5">−5</button>
+        <button class="step" data-bpm="-1">−1</button>
+        <label class="bpm"><input id="bpm" type="number" min="20" max="300" value="80"><span>BPM</span></label>
+        <button class="step" data-bpm="1">+1</button>
+        <button class="step" data-bpm="5">+5</button>
+      </div>
+      <div class="row">
+        <label>Takt <select id="beats"></select></label>
+        <label class="grow">Głośność <input id="volume" type="range" min="10" max="127" value="90"></label>
+      </div>
+      <div class="row">
+        <button id="metro-toggle" class="primary">Start</button>
+        <button id="metro-from-song" title="Ustaw tempo i metrum z utworu">z utworu</button>
+        <div class="beats" id="beat-dots"></div>
+      </div>
+    </section>
+
+    <section class="panel live" data-sheet="live">
+      <h2>Na żywo <span class="pedal" id="pedal">pedał</span></h2>
+      <div class="held" id="held">—</div>
+      <div class="history" id="history"></div>
+    </section>
+    <button class="sheet-close" id="sheet-close">Gotowe</button>
+  </main>
+
+  <section class="sheet-panel">
+    <div class="selection-bar">
+      <span id="selection-info">Dotknij taktu, żeby zacząć zaznaczanie fragmentu.</span>
+      <button id="selection-clear" hidden>Wyczyść zaznaczenie</button>
+    </div>
+    <div class="sheet-wrap" id="sheet-wrap">
+      <div id="sheet"></div>
+      <div id="measure-layer"></div>
+      <div class="empty" id="sheet-empty">Wybierz albo wgraj utwór (MusicXML).</div>
+    </div>
+  </section>
+
+  <div class="keyboard-wrap"><div class="keyboard" id="keyboard"></div></div>
+
+  <script src="vendor/opensheetmusicdisplay.min.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

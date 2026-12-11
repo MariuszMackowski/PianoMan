@@ -1,0 +1,16 @@
+name: pianoman
+
+services:
+  server:
+    build: ./server
+    command: ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--reload"]
+    ports:
+      - "${WEB_PORT:-8090}:8000"      # UI for Mac / iPhone over Tailscale
+      - "${BRIDGE_PORT:-8765}:8765"   # TCP from the RPi bridge
+    volumes:
+      - ./server:/app
+      - ./data:/data                  # uploaded songs
+      - ./bridge:/bridge:ro           # lets the server tests import bridge.py
+      - /etc/localtime:/etc/localtime:ro  # local time in the practice history
+    user: "${UID:-1000}:${GID:-1000}"
+    restart: unless-stopped
