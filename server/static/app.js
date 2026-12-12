@@ -1021,7 +1021,7 @@ function onTick(msg) {
   if (msg.measure != null) setCurrentMeasure(msg.measure);
   if (msg.measure != null && msg.offset != null && msg.qs) {
     const beatQ = msg.bpm ? 60 / msg.bpm / msg.qs : 1;
-    playAnchor = { measure: msg.measure, offset: msg.offset, qs: msg.qs, beatQ, at: performance.now() };
+    playAnchor = { measure: msg.measure, offset: msg.offset, qs: msg.qs, beatQ, at: tickLocalTime(msg.t) };
     startPlayLine();
   } else {
     stopPlayLine();
@@ -1059,11 +1059,18 @@ function buildTimeMaps(offX, offY, scale) {
     const length = first.parentSourceMeasure.Duration.RealValue * 4;
     const points = [...xs.entries()].sort((a, b) => a[0] - b[0]);
     if (!points.length || points[0][0] > 0) points.unshift([0, points.length ? Math.min(points[0][1], left + 12 * scale) : left]);
-    points.push([length, right]);
     const top = offY + (box.AbsolutePosition.y - STAFF_MARGIN) * scale;
     const last = present[present.length - 1].PositionAndShape;
     const bottom = offY + (last.AbsolutePosition.y + STAFF_HEIGHT + STAFF_MARGIN) * scale;
-    measureTimeMaps[index] = { top, height: bottom - top, length, points };
+    measureTimeMaps[index] = { top, height: bottom - top, length, points, right };
+  });
+  // A bar ends where the next one's downbeat is drawn, so the line glides over the barline
+  // instead of jumping; only the last bar of a system runs to its right edge.
+  measureTimeMaps.forEach((map, index) => {
+    if (!map) return;
+    const next = measureTimeMaps[index + 1];
+    const sameSystem = next && Math.abs(next.top - map.top) < 1 && next.points[0][1] > map.points[map.points.length - 1][1];
+    map.points.push([map.length, sameSystem ? next.points[0][1] : map.right]);
   });
 }
 
@@ -1078,6 +1085,21 @@ function timeToX(points, q) {
 
 function startPlayLine() {
   if (playLineFrame == null) playLineFrame = requestAnimationFrame(drawPlayLine);
+}
+
+/**
+ * When a tick sounded, in this page's clock. Ticks arrive with varying network delay; the
+ * smallest (arrival - bridge time) seen is the truest offset, so timing by it keeps the line
+ * steady instead of snapping with every late tick. The slow creep follows clock drift.
+ */
+let tickClockOffset = null;
+function tickLocalTime(bridgeSeconds) {
+  const now = performance.now();
+  if (bridgeSeconds == null) return now;
+  const sample = now - bridgeSeconds * 1000;
+  const fresh = tickClockOffset == null || Math.abs(sample - tickClockOffset) > 1000;  // e.g. a restarted bridge
+  tickClockOffset = fresh ? sample : Math.min(sample, tickClockOffset + 1);
+  return bridgeSeconds * 1000 + tickClockOffset;
 }
 
 function stopPlayLine() {
