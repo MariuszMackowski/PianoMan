@@ -153,5 +153,7 @@ def listing(entries, store, history_path):
             "tempo": song.get("tempo"), "beats": song["beats"], "beat_type": song["beat_type"],
             "progress": progress.get(song["id"]), "source": song.get("source", "upload"),
         })
+    for item in items:
+        item["favorite"] = item["id"] in store.favorites
     ranked = [i for i in items if i["level"]]
     return {"items": items, "categories": CATEGORY_ORDER + ["Moje"], "recommended": recommend(ranked)}

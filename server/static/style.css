@@ -291,10 +291,14 @@ label.check { display: flex; align-items: center; gap: 6px; }
 .level .off { color: var(--line); }
 .stars { margin-left: auto; color: var(--press); }
 .stars .best { color: var(--muted); margin-left: 4px; }
-.cat-delete {
+.cat-delete, .cat-star {
   position: absolute; top: 6px; right: 6px; min-width: 0; padding: 2px 7px;
   font-size: 12px; background: none; color: var(--muted);
 }
+.cat-star { font-size: 16px; line-height: 1; padding: 3px 6px; border-color: transparent; }
+.cat-star.on { color: var(--press); }
+.cat-card.has-delete .cat-star { right: 36px; }
+.cat-card.has-delete .cat-title { padding-right: 58px; }
 .cat-empty { color: var(--muted); padding: 24px 0; text-align: center; }
 .cat-next-label { font-size: 13px; color: var(--press); margin-bottom: 6px; }
 

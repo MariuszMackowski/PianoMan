@@ -132,6 +132,21 @@ async def catalog():
     return listing(hub.catalog, store, hub.practice.history_path)
 
 
+@app.put("/api/favorites/{item_id}")
+async def set_favorite(item_id: str, request: Request):
+    """Star or unstar a catalog piece or an upload: body {"favorite": true|false}."""
+    if item_id not in hub.catalog and item_id not in {s["id"] for s in store.uploads()}:
+        raise HTTPException(404, "no such song")
+    try:
+        favorite = (await request.json())["favorite"]
+    except (ValueError, TypeError, KeyError) as exc:
+        raise HTTPException(400, 'expected {"favorite": true|false}') from exc
+    if not isinstance(favorite, bool):
+        raise HTTPException(400, 'expected {"favorite": true|false}')
+    store.set_favorite(item_id, favorite)
+    return {"id": item_id, "favorite": item_id in store.favorites}
+
+
 @app.get("/api/songs/{song_id}/score")
 async def song_score(song_id: str):
     path = store.score_path(song_id)

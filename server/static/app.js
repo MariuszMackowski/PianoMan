@@ -315,6 +315,7 @@ function bindSongs() {
 const LEVELS = [1, 2, 3, 4, 5];
 const HANDS_PL = { rh: "prawa ręka", lh: "lewa ręka", both: "obie ręce" };
 const ALL = "Wszystko";
+const FAVORITES = "★ Ulubione";
 let catalog = { items: [], categories: [], recommended: [] };
 const SORTS = {
   level: ["od najłatwiejszych", (a, b) => (a.level || 9) - (b.level || 9) || byTitle(a, b)],
@@ -378,7 +379,9 @@ function setCatFilter(change) {
 
 function catalogMatches(item) {
   const f = catFilter;
-  return (f.category === ALL || item.category === f.category)
+  const inCategory = f.category === ALL || item.category === f.category
+    || (f.category === FAVORITES && item.favorite);
+  return inCategory
     && (f.level == null || item.level === f.level)
     && (f.hands == null || item.hands === f.hands);
 }
@@ -418,7 +421,16 @@ function catalogCard(item, recommended) {
     send(item.kind === "upload" ? { type: "select_song", id: item.id } : { type: "open_catalog", id: item.id });
     closeCatalog();
   });
+  const star = document.createElement("button");
+  star.className = "cat-star";
+  star.classList.toggle("on", !!item.favorite);
+  star.textContent = item.favorite ? "★" : "☆";
+  star.title = item.favorite ? "Usuń z ulubionych" : "Dodaj do ulubionych";
+  star.setAttribute("aria-label", `${star.title}: ${item.title}`);
+  star.addEventListener("click", () => toggleFavorite(item));
+  card.appendChild(star);
   if (item.kind === "upload") {
+    card.classList.add("has-delete");
     const del = document.createElement("button");
     del.className = "cat-delete";
     del.textContent = "✕";
@@ -430,8 +442,26 @@ function catalogCard(item, recommended) {
   return card;
 }
 
+async function toggleFavorite(item) {
+  const favorite = !item.favorite;
+  item.favorite = favorite;  // show it at once; the same object backs the "Co dalej" and list cards
+  renderCatalog();
+  try {
+    const res = await fetch(`/api/favorites/${encodeURIComponent(item.id)}`, {
+      method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ favorite }),
+    });
+    if (!res.ok) throw new Error(res.status);
+  } catch (e) {
+    if (item.favorite === favorite) {  // undo, unless a later tap already changed it
+      item.favorite = !favorite;
+      renderCatalog();
+    }
+    alert("Nie udało się zapisać ulubionych. Spróbuj jeszcze raz.");
+  }
+}
+
 function renderCatalog() {
-  const categories = [ALL, ...catalog.categories];
+  const categories = [ALL, FAVORITES, ...catalog.categories];
   if (!categories.includes(catFilter.category)) catFilter.category = ALL;
   chipRow($("cat-categories"), categories.map((c) => [c, c]), catFilter.category,
     (category) => setCatFilter({ category }));
@@ -459,9 +489,11 @@ function renderCatalog() {
   list.innerHTML = "";
   const items = catalog.items.filter(catalogMatches).sort(SORTS[catFilter.sort][1]);
   if (!items.length) {
-    list.innerHTML = catFilter.category === "Moje"
-      ? '<div class="cat-empty">Nie masz jeszcze własnych utworów. Wgraj plik MusicXML przyciskiem „+ Wgraj”.</div>'
-      : '<div class="cat-empty">Nic nie pasuje do filtrów.</div>';
+    const empty = {
+      Moje: "Nie masz jeszcze własnych utworów. Wgraj plik MusicXML przyciskiem „+ Wgraj”.",
+      [FAVORITES]: "Nie masz jeszcze ulubionych. Dotknij ☆ na kafelku utworu, żeby go tu dodać.",
+    }[catFilter.category] || "Nic nie pasuje do filtrów.";
+    list.innerHTML = `<div class="cat-empty">${empty}</div>`;
     return;
   }
   const groups = new Map();

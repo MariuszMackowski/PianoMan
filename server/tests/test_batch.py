@@ -160,3 +160,15 @@ def test_identical_upload_returns_the_existing_song(main):
 
     assert again["duplicate"] is True and again["id"] == first["id"]
     assert len(main.store.songs) == 1
+
+
+def test_favorite_endpoint_stars_known_songs_only(main):
+    from fastapi.testclient import TestClient
+    client = TestClient(main.app)
+    piece = next(iter(main.hub.catalog))
+
+    starred = client.put(f"/api/favorites/{piece}", json={"favorite": True})
+    unknown = client.put("/api/favorites/nope", json={"favorite": True})
+
+    assert starred.json() == {"id": piece, "favorite": True} and unknown.status_code == 404
+    assert {i["id"] for i in client.get("/api/catalog").json()["items"] if i["favorite"]} == {piece}

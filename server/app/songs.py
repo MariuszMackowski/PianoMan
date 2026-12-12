@@ -25,7 +25,9 @@ class SongStore:
         self.dir = directory
         self.dir.mkdir(parents=True, exist_ok=True)
         self.index_path = self.dir / "songs.json"
+        self.favorites_path = self.dir / "favorites.json"
         self.songs = self._load_index()
+        self.favorites = self._load_favorites()
         self._tidy_file_name_titles()
         self._fill_in_digests()
 
@@ -64,6 +66,20 @@ class SongStore:
                 changed = True
         if changed:
             self._save_index()
+
+    def _load_favorites(self):
+        """Ids of catalog pieces and uploads the user starred."""
+        try:
+            ids = json.loads(self.favorites_path.read_text())
+        except (OSError, ValueError):
+            return set()
+        return {i for i in ids if isinstance(i, str)} if isinstance(ids, list) else set()
+
+    def set_favorite(self, item_id, on):
+        (self.favorites.add if on else self.favorites.discard)(item_id)
+        tmp = self.favorites_path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(sorted(self.favorites)))
+        tmp.replace(self.favorites_path)
 
     def _save_index(self):
         tmp = self.index_path.with_suffix(".tmp")
@@ -143,10 +159,13 @@ class SongStore:
         self._save_index()
 
     def delete(self, song_id):
-        if self.songs.pop(song_id, None) is None:
+        song = self.songs.pop(song_id, None)
+        if song is None:
             return False
         (self.dir / f"{song_id}.musicxml").unlink(missing_ok=True)
         self._save_index()
+        if song_id in self.favorites and not song.get("catalog_id"):  # a catalog piece stays starred
+            self.set_favorite(song_id, False)
         return True
 
     def set_selection(self, song_id, selection):

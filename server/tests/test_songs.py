@@ -98,3 +98,21 @@ def test_older_plain_uploads_get_a_digest_on_load(tmp_path):
 
     assert reloaded.find_by_digest(file_digest(FIXTURE))["id"] == plain["id"]
     assert reloaded.get(packed["id"])["sha256"] is None
+
+
+def test_favorites_persist_across_restarts(tmp_path):
+    SongStore(tmp_path).set_favorite("piece-menuet", True)
+    assert SongStore(tmp_path).favorites == {"piece-menuet"}
+
+
+def test_deleting_a_song_drops_its_star(tmp_path):
+    store = SongStore(tmp_path)
+    song = store.add(FIXTURE, "Oda.musicxml")
+    store.set_favorite(song["id"], True)
+    store.delete(song["id"])
+    assert SongStore(tmp_path).favorites == set()
+
+
+def test_favorites_file_that_is_not_a_list_is_ignored(tmp_path):
+    (tmp_path / "favorites.json").write_text('"piece-menuet"')
+    assert SongStore(tmp_path).favorites == set()
