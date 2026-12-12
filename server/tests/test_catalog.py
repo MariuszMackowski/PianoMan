@@ -123,3 +123,23 @@ def test_open_catalog_selects_song_and_sets_metronome(tmp_path, catalog):
 def test_open_unknown_catalog_entry_is_rejected(tmp_path):
     with pytest.raises(ValueError):
         asyncio.run(Hub(SongStore(tmp_path), {}).on_browser_command({"type": "open_catalog", "id": "nope"}))
+
+
+def _midi(name):
+    step = {"c": 0, "d": 2, "e": 4, "f": 5, "g": 7, "a": 9, "b": 11}[name[0]]
+    return 12 * (int(name[-1]) + 1) + step + name[1:-1].count("#") - name[1:-1].count("b")
+
+
+def test_jazz_ii_v_i_voicings_move_by_step():
+    """Hand-spelled voicings: every voice moves at most a whole tone from chord to chord."""
+    from app.exercises import TWO_FIVE_ONE
+    for key, (*_, low3, low7, rootless) in TWO_FIVE_ONE.items():
+        for voicings in (low3, low7, rootless):
+            chords = [[_midi(n) for n in v.split()] for v in voicings]
+            for a, b in zip(chords, chords[1:]):
+                assert max(abs(x - y) for x, y in zip(a, b)) <= 2, (key, voicings)
+
+
+def test_jazz_drills_are_in_the_catalog():
+    jazz = [e for e in load_catalog().values() if e.group == "Akordy jazzowe"]
+    assert len(jazz) == 12 and all(e.level for e in jazz)
