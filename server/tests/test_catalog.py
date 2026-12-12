@@ -10,6 +10,8 @@ from app.songs import SongStore
 
 FIXTURE = (Path(__file__).parent / "fixtures" / "ode_to_joy.musicxml").read_bytes()
 
+FIXTURE = (Path(__file__).parent / "fixtures" / "ode_to_joy.musicxml").read_bytes()
+
 
 @pytest.fixture(scope="module")
 def catalog():
@@ -118,6 +120,27 @@ def test_open_catalog_selects_song_and_sets_metronome(tmp_path, catalog):
     entry = catalog["piece-dla-elizy"]
     assert hub.store.get(hub.song_id)["catalog_id"] == entry.id
     assert hub.metronome["beats"] == 3 and hub.metronome["bpm"] == entry.tempo * 2  # counted in eighths
+
+
+def test_choosing_another_song_sets_its_tempo(tmp_path, catalog):
+    hub = Hub(SongStore(tmp_path / "songs"), catalog)
+    for piece in ("piece-dla-elizy", "piece-menuet-g"):
+        asyncio.run(hub.on_browser_command({"type": "open_catalog", "id": piece}))
+
+    asyncio.run(hub.on_browser_command({"type": "select_song", "id": "piece-dla-elizy"}))
+
+    entry = catalog["piece-dla-elizy"]
+    assert hub.metronome["beats"] == 3 and hub.metronome["bpm"] == entry.tempo * 2
+
+
+def test_song_without_a_tempo_keeps_the_metronome_tempo(tmp_path, catalog):
+    hub = Hub(SongStore(tmp_path / "songs"), catalog)
+    song = hub.store.add(FIXTURE.replace(b"<per-minute>90</per-minute>", b"").replace(b' tempo="90"', b""), "Oda.musicxml")
+    hub.metronome["bpm"] = 77
+
+    asyncio.run(hub.on_browser_command({"type": "select_song", "id": song["id"]}))
+
+    assert hub.store.get(song["id"])["tempo"] is None and hub.metronome["bpm"] == 77
 
 
 def test_open_unknown_catalog_entry_is_rejected(tmp_path):
