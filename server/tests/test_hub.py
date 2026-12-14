@@ -182,3 +182,29 @@ def test_finished_wait_run_broadcasts_done_state(tmp_path):
     assert browser.messages[-1]["type"] == "state"
     assert browser.messages[-1]["practice"]["phase"] == "done"
     assert not any(m.get("type") == "metronome_start" for m in hub.bridge_writer.sent)
+
+
+def test_hand_without_notes_falls_back_to_both_hands(tmp_path):
+    hub = _hub_with_song(tmp_path)  # the melody is all in the right hand
+    hub.bridge_writer = FakeWriter()
+
+    async def scenario():
+        reply = await hub.on_browser_command({"type": "practice_start", "hands": "left"})
+        hub.practice.stop()
+        return reply
+
+    reply = asyncio.run(scenario())
+    assert reply == {"type": "notice", "message": "hands switched to both"}
+    assert hub.practice.settings["hands"] == "both"
+
+
+def test_practice_plays_once_unless_asked_to_loop(tmp_path):
+    hub = _hub_with_song(tmp_path)
+    hub.bridge_writer = FakeWriter()
+
+    async def scenario():
+        await hub.on_browser_command({"type": "practice_start"})
+        hub.practice.stop()
+
+    asyncio.run(scenario())
+    assert hub.practice.settings["loop"] is False

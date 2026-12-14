@@ -50,7 +50,9 @@ async def browser_socket(ws: WebSocket):
     try:
         while True:
             try:
-                await hub.on_browser_command(json.loads(await ws.receive_text()))
+                reply = await hub.on_browser_command(json.loads(await ws.receive_text()))
+                if reply:
+                    await ws.send_text(json.dumps(reply))
             except ValueError as exc:
                 await ws.send_text(json.dumps({"type": "error", "message": str(exc)}))
     except WebSocketDisconnect:

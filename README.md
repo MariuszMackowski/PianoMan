@@ -34,7 +34,7 @@ The UI is in Polish.
   - *czekaj na mnie* (wait for me): no tempo. The next notes light up in blue, on the staff and on
     the on-screen keyboard, and the score only moves on once you play them. Chords can be played
     in any order.
-- **Practice a fragment:** tap the first and last measure to select a range, then loop it.
+- **Practice a fragment:** tap the first and last measure to select a range. A run plays it once and scrolls back to its start; tick "w pętli" to repeat it.
   Each pass gets a score, and the history is saved to `data/history.jsonl`.
 - **Right hand, left hand or both.**
 - **Built-in catalog** with filters by category, level (1–5) and hand: generated drills

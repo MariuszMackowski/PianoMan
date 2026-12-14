@@ -14,6 +14,7 @@ log = logging.getLogger("pianoman.hub")
 BRIDGE_TIMEOUT_SECONDS = 15.0
 PLAY_LEAD_SECONDS = 0.3  # sent with the notes: the bridge starts this long after receiving them
 ALLOWED_BEATS = set(range(1, 13))
+HANDS_FALLBACK_NOTICE = {"type": "notice", "message": "hands switched to both"}
 
 
 def validate_metronome(command):
@@ -179,8 +180,9 @@ class Hub:
         }.get(command.get("type"))
         if handler is None:
             raise ValueError(f"unknown command: {command.get('type')!r}")
-        await handler(command)
+        reply = await handler(command)
         await self.broadcast(self.snapshot())
+        return reply  # a note for the browser that sent the command, or None
 
     async def _cmd_select_song(self, command):
         song_id = command.get("id")
@@ -240,17 +242,19 @@ class Hub:
         song = self._current_song()
         await self._cmd_play_stop({})
         was_timed = self.practice.timed
-        beats = self.practice.start(song, self.store.score_path(song["id"]), settings, self.metronome)
+        beats, hands_fallback = self.practice.start(song, self.store.score_path(song["id"]), settings, self.metronome)
+        notice = HANDS_FALLBACK_NOTICE if hands_fallback else None
         if settings["mode"] == "wait":
             if was_timed:  # the clicks belonged to the previous timed run
                 self.metronome["running"] = False
                 await self._send_bridge({"type": "metronome_stop"})
-            return
+            return notice
         self.metronome.update(beats=min(max(beats, 1), 12), running=True)
         if not await self._send_bridge(self._metronome_command()):
             self.practice.stop()
             self.metronome["running"] = False
             raise ValueError("could not reach the RPi bridge")
+        return notice
 
     async def _cmd_practice_stop(self, _command):
         if not self.practice.active:
@@ -279,8 +283,12 @@ class Hub:
         selection = song.get("selection") or {"start": 0, "end": len(score.measure_starts) - 1}
         quarter_seconds = 60.0 / self.metronome["bpm"] * score.beat_type / 4
         plan = build_playback(score, selection["start"], selection["end"], HANDS[hands], quarter_seconds)
+        notice = None
+        if not plan.notes and hands != "both":  # same as practice: play both hands instead of refusing
+            plan = build_playback(score, selection["start"], selection["end"], None, quarter_seconds)
+            notice = HANDS_FALLBACK_NOTICE
         if not plan.notes:
-            raise ValueError("no notes for this hand in the selected measures")
+            raise ValueError("no notes in the selected measures")
         await self._cmd_practice_stop({})
         await self._cmd_play_stop({})
         if self.metronome["running"]:  # free-running clicks would not line up with the music
@@ -291,6 +299,7 @@ class Hub:
         if not await self._send_bridge(command):
             raise ValueError("could not reach the RPi bridge")
         self.play_task = asyncio.ensure_future(self._follow_playback(plan))
+        return notice
 
     async def _follow_playback(self, plan):
         """Announce each measure as it starts so the browsers can scroll along, then the end."""

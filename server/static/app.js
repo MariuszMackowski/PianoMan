@@ -935,7 +935,8 @@ function renderPracticeStatus(extra) {
       ? `Przebieg ${shownPass + 1} · zagraj: ${hintKeys.map(noteName).join(" ")}`
       : `Przebieg ${shownPass + 1}${currentMeasure != null ? ` · takt ${currentMeasure + 1}` : ""}`,
   };
-  $("practice-status").textContent = extra || texts[practice.phase] || "";
+  const notice = practiceNotice && Date.now() < practiceNotice.until ? practiceNotice.text : null;
+  $("practice-status").textContent = extra || notice || texts[practice.phase] || "";
   const btn = $("practice-toggle");
   btn.textContent = practiceActive() ? "Stop" : "Ćwicz";
   btn.classList.toggle("running", practiceActive());
@@ -962,9 +963,26 @@ function renderHistory() {
   }
 }
 
+let lastStatePhase = null;
+let practiceNotice = null;  // {text, until}: shown in the status line for a few seconds
+
+function showPracticeNotice(text) {
+  practiceNotice = { text, until: Date.now() + PRACTICE_NOTICE_MS };
+  renderPracticeStatus();
+  setTimeout(() => renderPracticeStatus(), PRACTICE_NOTICE_MS + 50);
+}
+
 function applyPractice(p, songChanged) {
   const restarted = p.run !== practice.run;  // every start, including restarts with new settings
+  // ticks also update practice.phase, so compare with the last *state* message, not with that
+  const finishedNow = p.phase === "done" && lastStatePhase !== "done" && !restarted;
+  lastStatePhase = p.phase;
   practice = p;
+  if (finishedNow) {  // the whole run is over: back to its first bar, results stay on the notes
+    const start = p.range ? p.range[0] : 0;
+    setCurrentMeasure(null);
+    scrollToMeasure(start);
+  }
   if (practiceActive()) {
     $("mode").value = p.settings.mode;
     $("hands").value = p.settings.hands;
@@ -1287,12 +1305,19 @@ function handle(msg) {
     case "next": onNext(msg); break;
     case "play_pos": onPlayPos(msg); break;
     case "batch": renderBatch(msg.batch); break;
+    case "notice": showPracticeNotice(NOTICES_PL[msg.message] || msg.message); break;
     case "error": console.warn(msg.message); renderPracticeStatus(translateError(msg.message)); break;
   }
 }
 
+const PRACTICE_NOTICE_MS = 6000;  // not an alert: a modal dialog would stall a run that is already counting in
+const NOTICES_PL = {
+  "hands switched to both": "Wybrana ręka nie ma nut w tym fragmencie, więc ćwiczysz obiema rękami.",
+};
+
 const ERRORS_PL = {
   "no notes for this hand in the selected measures": "Ta ręka nie ma nut w zaznaczonych taktach.",
+  "no notes in the selected measures": "W zaznaczonych taktach nie ma nut do zagrania.",
   "the score has no notes to play": "W tym utworze nie ma nut do zagrania.",
   "the RPi bridge is not connected": "RPi nie jest połączone.",
   "could not reach the RPi bridge": "Nie udało się połączyć z RPi.",

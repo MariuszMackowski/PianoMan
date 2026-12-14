@@ -31,7 +31,7 @@ def validate_settings(command):
     except (TypeError, ValueError, OverflowError) as exc:
         raise ValueError(f"invalid tolerance: {exc}") from exc
     tolerance_ms = min(max(tolerance_ms, MIN_TOLERANCE_MS), MAX_TOLERANCE_MS)
-    return {"mode": mode, "hands": hands, "tolerance_ms": tolerance_ms, "loop": bool(command.get("loop", True))}
+    return {"mode": mode, "hands": hands, "tolerance_ms": tolerance_ms, "loop": bool(command.get("loop", False))}
 
 
 class Practice:
@@ -39,7 +39,7 @@ class Practice:
         self.hub = hub
         self.history_path = history_path
         self.exercise = None
-        self.settings = {"mode": "timed", "hands": "both", "tolerance_ms": 150, "loop": True}
+        self.settings = {"mode": "timed", "hands": "both", "tolerance_ms": 150, "loop": False}
         self.song_id = None
         self.waiting_for_downbeat = False
         self.run_id = 0
@@ -110,22 +110,23 @@ class Practice:
 
     def start(self, song, score_path, settings, metronome):
         """Build the exercise. For timed runs the caller (re)starts the metronome so its next tick 0
-        is our downbeat; 'wait for me' runs start right away."""
+        is our downbeat; 'wait for me' runs start right away.
+
+        Returns (beats per bar, hands_fallback): a hand with no notes in the selection switches
+        to both hands instead of refusing to start, and the caller tells the user."""
         score = parse_score(score_path.read_bytes())
         if not score.notes:
             raise ValueError("the score has no notes to play")
         sel = song.get("selection") or {"start": 0, "end": len(score.measure_starts) - 1}
         end = min(sel["end"], len(score.measure_starts) - 1)
-        if settings["mode"] == "wait":
-            exercise = WaitExercise(score, sel["start"], end, hands=settings["hands"], loop=settings["loop"])
-        else:
-            quarter_seconds = 60.0 / metronome["bpm"] * score.beat_type / 4
-            exercise = Exercise(
-                score, sel["start"], end, quarter_seconds,
-                tolerance=settings["tolerance_ms"] / 1000, hands=settings["hands"], loop=settings["loop"],
-            )
+        exercise = self._build(score, sel["start"], end, settings, metronome)
+        hands_fallback = not exercise.notes and settings["hands"] != "both"
+        if hands_fallback:
+            settings = {**settings, "hands": "both"}
+            exercise = self._build(score, sel["start"], end, settings, metronome)
         if not exercise.notes:
-            raise ValueError("no notes for this hand in the selected measures")
+            raise ValueError("no notes in the selected measures" if hands_fallback or settings["hands"] == "both"
+                             else "no notes for this hand in the selected measures")
         self.settings = settings
         self.song_id = song["id"]
         self.exercise = exercise
@@ -135,7 +136,15 @@ class Practice:
         self._score_meta = {"bpm": metronome["bpm"] if exercise.timed else None, "title": song["title"]}
         if self.task is None or self.task.done():
             self.task = asyncio.ensure_future(self._advance_loop())
-        return score.beats
+        return score.beats, hands_fallback
+
+    @staticmethod
+    def _build(score, start, end, settings, metronome):
+        if settings["mode"] == "wait":
+            return WaitExercise(score, start, end, hands=settings["hands"], loop=settings["loop"])
+        quarter_seconds = 60.0 / metronome["bpm"] * score.beat_type / 4
+        return Exercise(score, start, end, quarter_seconds, tolerance=settings["tolerance_ms"] / 1000,
+                        hands=settings["hands"], loop=settings["loop"])
 
     def stop(self):
         self.exercise = None
