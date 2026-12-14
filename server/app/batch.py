@@ -14,8 +14,10 @@ from .songs import Duplicate
 
 log = logging.getLogger("pianoman.batch")
 
-MAX_ZIP_BYTES = 200 * 1024 * 1024
-MAX_FILES = 100
+# The import runs in the background and skips files already in the library, so a big zip (or
+# re-uploading one cut short by a restart) is fine; these only guard against runaway archives.
+MAX_ZIP_BYTES = 500 * 1024 * 1024
+MAX_FILES = 1000
 SCORE_SUFFIXES = {".musicxml", ".xml", ".mxl"} | SCAN_SUFFIXES
 ZIP_ERRORS = (zipfile.BadZipFile, zipfile.LargeZipFile, zlib.error, RuntimeError, NotImplementedError, EOFError)
 

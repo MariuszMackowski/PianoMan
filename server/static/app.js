@@ -1611,7 +1611,7 @@ const ERROR_PREFIXES_PL = [
   ["no MusicXML file inside", "W pliku .mxl nie ma nut."],
   ["the score has no parts", "Plik nie zawiera żadnej partii nut."],
   ["unsupported file type", "Ten typ pliku nie jest obsługiwany."],
-  ["too many files in the zip", "Za dużo plików w ZIP-ie (najwyżej 100)."],
+  ["too many files in the zip", "Za dużo plików w ZIP-ie (najwyżej 1000)."],
   ["recognition failed", "Rozpoznawanie nie powiodło się."],
   ["recognition took too long", "Rozpoznawanie trwało za długo."],
 ];
