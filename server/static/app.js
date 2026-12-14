@@ -358,6 +358,7 @@ async function refreshCatalog() {
     return;
   }
   renderCatalog();
+  if (!$("home").hidden && progress) renderHomeCards();  // e.g. after deleting a song from a home card
 }
 
 function chipRow(el, options, current, onPick) {
@@ -417,10 +418,7 @@ function catalogCard(item, recommended) {
     <span class="cat-meta">${levelHtml(item.level)}
       ${hands ? `<span>${hands}</span>` : ""}<span>${item.measures} t.</span>${starsHtml(item.progress)}</span>
   </button>`;
-  card.querySelector(".cat-open").addEventListener("click", () => {
-    send(item.kind === "upload" ? { type: "select_song", id: item.id } : { type: "open_catalog", id: item.id });
-    closeCatalog();
-  });
+  card.querySelector(".cat-open").addEventListener("click", () => openItem(item));
   const star = document.createElement("button");
   star.className = "cat-star";
   star.classList.toggle("on", !!item.favorite);
@@ -442,10 +440,24 @@ function catalogCard(item, recommended) {
   return card;
 }
 
-async function toggleFavorite(item) {
+/** Open a catalog piece or an upload and go straight to playing it. */
+function openItem(item) {
+  send(item.kind === "upload" ? { type: "select_song", id: item.id } : { type: "open_catalog", id: item.id });
+  closeCatalog();
+  closeHome();
+}
+
+function rerenderCards() {
+  if (!$("catalog").hidden) renderCatalog();
+  if (!$("home").hidden) renderHomeCards();
+}
+
+async function toggleFavorite(card) {
+  // the catalog may have been reloaded since this card was drawn: change the current object
+  const item = catalog.items.find((i) => i.id === card.id) || card;
   const favorite = !item.favorite;
   item.favorite = favorite;  // show it at once; the same object backs the "Co dalej" and list cards
-  renderCatalog();
+  rerenderCards();
   try {
     const res = await fetch(`/api/favorites/${encodeURIComponent(item.id)}`, {
       method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ favorite }),
@@ -454,7 +466,7 @@ async function toggleFavorite(item) {
   } catch (e) {
     if (item.favorite === favorite) {  // undo, unless a later tap already changed it
       item.favorite = !favorite;
-      renderCatalog();
+      rerenderCards();
     }
     alert("Nie udało się zapisać ulubionych. Spróbuj jeszcze raz.");
   }
@@ -1255,13 +1267,265 @@ function bindTiles() {
   });
 }
 
+// --- start screen ------------------------------------------------------------------
+
+const DAY_NAMES = ["Pn", "Wt", "Śr", "Cz", "Pt", "So", "Nd"];
+const HOME_REFRESH_MS = 30000;  // practice minutes grow while the keyboard is played
+let progress = null;
+let homeTimer = null;
+
+const minutes = (seconds) => Math.floor((seconds || 0) / 60);
+
+function showHome() {
+  $("home").hidden = false;
+  closeSheet();
+  refreshHome();
+  clearInterval(homeTimer);
+  homeTimer = setInterval(refreshHome, HOME_REFRESH_MS);
+}
+
+function closeHome() {
+  $("home").hidden = true;
+  clearInterval(homeTimer);
+  homeTimer = null;
+}
+
+async function refreshHome() {
+  try {
+    const [p, c] = await Promise.all([fetch("/api/progress"), fetch("/api/catalog")]);
+    if (!p.ok || !c.ok) throw new Error(p.ok ? c.status : p.status);
+    progress = await p.json();
+    catalog = await c.json();
+  } catch (e) {
+    $("plan-msg").textContent = `Nie udało się wczytać postępu (${e.message}).`;
+    return;
+  }
+  renderPlan();
+  rerenderCards();  // the catalog screen may be open on top, showing the replaced objects
+  renderStats();
+  renderContinue();
+}
+
+/** Today's bar and the chart measure against the daily goal, else the days-per-week minimum. */
+function dayGoalSeconds(goals) {
+  if (goals.daily_minutes) return goals.daily_minutes * 60;
+  if (goals.weekly_days) return goals.weekly_days.min_minutes * 60;
+  return null;
+}
+
+/** A week dot turns green on the same threshold the server uses to count "days practised". */
+function weekDotSeconds(goals) {
+  return goals.weekly_days ? goals.weekly_days.min_minutes * 60 : dayGoalSeconds(goals);
+}
+
+function renderPlan() {
+  const { today, week, goals } = progress;
+  const dayGoal = dayGoalSeconds(goals);
+  $("plan-today").textContent = minutes(today.seconds);
+  $("plan-today-goal").textContent = goals.daily_minutes ? `/ ${goals.daily_minutes} min dziś` : "min dziś";
+  const share = dayGoal ? Math.min(1, today.seconds / dayGoal) : 0;
+  $("plan-today-bar").style.width = `${share * 100}%`;
+  $("plan-today-bar").classList.toggle("met", share >= 1);
+  $("plan-today-bar").parentElement.hidden = !dayGoal;
+
+  const todayIso = today.date;
+  const dotGoal = weekDotSeconds(goals);
+  $("plan-week").innerHTML = week.map((d, i) => {
+    const cls = dotGoal && d.seconds >= dotGoal ? "met" : d.seconds >= 60 ? "some" : "";
+    return `<div class="day${d.date === todayIso ? " today" : ""}" title="${d.date}: ${minutes(d.seconds)} min">`
+      + `<span class="dot ${cls}">${d.seconds >= 60 ? minutes(d.seconds) : ""}</span>${DAY_NAMES[i]}</div>`;
+  }).join("");
+
+  const lines = [];
+  if (goals.weekly_days) {
+    const { days, min_minutes } = goals.weekly_days;
+    lines.push([`Dni w tym tygodniu (po ${min_minutes} min)`, `${progress.week_days} z ${days}`, progress.week_days >= days]);
+  }
+  if (goals.weekly_minutes) {
+    lines.push(["Minuty w tym tygodniu", `${minutes(progress.week_seconds)} z ${goals.weekly_minutes}`,
+                minutes(progress.week_seconds) >= goals.weekly_minutes]);
+  }
+  if (progress.streak) lines.push(["Seria", `${progress.streak} ${progress.streak === 1 ? "dzień" : "dni"} z rzędu`, false]);
+  $("plan-goals").innerHTML = lines.map(([label, value, done]) =>
+    `<li><span>${label}</span><span class="${done ? "done" : ""}">${value}${done ? " ✓" : ""}</span></li>`).join("");
+
+  const [text, cls] = planMessage();
+  $("plan-msg").textContent = text;
+  $("plan-msg").className = `plan-msg ${cls}`;
+}
+
+/** One line that says where you stand: done, how much is left, or that the week is slipping. */
+function planMessage() {
+  const { today, goals, week } = progress;
+  if (!goals.daily_minutes && !goals.weekly_days && !goals.weekly_minutes) {
+    return ["Ustaw cel, a będę pilnować, ile ćwiczysz.", ""];
+  }
+  if (goals.daily_minutes) {
+    const left = goals.daily_minutes - minutes(today.seconds);
+    if (left > 0) return [`Do dzisiejszego celu brakuje ${left} min.`, "behind"];
+  }  // today's done: still say if the week is slipping
+  const daysLeft = 7 - week.findIndex((d) => d.date === today.date);  // including today
+  if (goals.weekly_days) {
+    const missing = goals.weekly_days.days - progress.week_days;
+    if (missing > 0) {
+      return missing >= daysLeft
+        ? [`Zostały ${daysLeft} dni tygodnia, a brakuje ${missing} dni ćwiczeń — dziś trzeba zagrać.`, "behind"]
+        : [`W tym tygodniu brakuje jeszcze ${missing} ${missing === 1 ? "dnia" : "dni"} ćwiczeń.`, "behind"];
+    }
+  }
+  if (goals.weekly_minutes) {
+    const left = goals.weekly_minutes - minutes(progress.week_seconds);
+    if (left > 0) return [`Do celu na ten tydzień brakuje ${left} min (ok. ${Math.ceil(left / daysLeft)} min dziennie).`, "behind"];
+  }
+  const weekly = goals.weekly_days || goals.weekly_minutes;
+  if (goals.daily_minutes && weekly) return ["Cele na dziś i na ten tydzień zrobione ✓", "met"];
+  return [weekly ? "Cel na ten tydzień zrobiony ✓" : "Cel na dziś zrobiony ✓", "met"];
+}
+
+function renderHomeCards() {
+  const fill = (id, items, empty) => {
+    const grid = $(id);
+    grid.innerHTML = "";
+    grid.dataset.empty = empty;
+    items.forEach((item) => grid.appendChild(catalogCard(item, false)));
+  };
+  const byId = new Map(catalog.items.map((i) => [i.id, i]));
+  fill("home-favorites", catalog.items.filter((i) => i.favorite).slice(0, 8),
+    "Nie masz jeszcze ulubionych. Dotknij ☆ na kafelku w katalogu.");
+  fill("home-next", catalog.recommended.map((id) => byId.get(id)).filter(Boolean), "Brak propozycji.");
+}
+
+function renderStats() {
+  const days = progress.chart;
+  const goal = dayGoalSeconds(progress.goals);
+  const top = Math.max(goal || 0, ...days.map((d) => d.seconds), 60);
+  const chart = $("stats-chart");
+  chart.innerHTML = days.map((d, i) =>
+    `<div class="col${goal && d.seconds >= goal ? " met" : ""}" data-i="${i}">`
+    + `<i style="height:${(100 * d.seconds) / top}%"></i></div>`).join("")
+    + (goal ? `<div class="goal-line" style="bottom:${(100 * goal) / top}%"><span>cel ${minutes(goal)} min</span></div>` : "");
+  const total = days.reduce((sum, d) => sum + d.seconds, 0);
+  chart.setAttribute("aria-label", `Minuty ćwiczeń z ostatnich ${days.length} dni, razem ${minutes(total)} min`);
+  $("stats-total").textContent = `${days.length} dni: ${Math.floor(minutes(total) / 60)} h ${minutes(total) % 60} min`;
+  const label = (iso) => new Date(`${iso}T12:00`).toLocaleDateString("pl-PL", { day: "numeric", month: "short" });
+  $("stats-axis").innerHTML = [0, Math.floor(days.length / 2), days.length - 1]
+    .map((i) => `<span>${label(days[i].date)}</span>`).join("");
+
+  const best = catalog.items.filter((i) => i.progress && i.progress.best)
+    .sort((a, b) => b.progress.best - a.progress.best).slice(0, 5);
+  $("stats-best").innerHTML = best.length
+    ? best.map((i) => `<li>${escapeHtml(i.title)}<span>${i.progress.best}%</span></li>`).join("")
+    : '<li class="muted">Zagraj cały utwór w trybie Ćwicz, żeby zobaczyć tu wyniki.</li>';
+}
+
+/** Hover (or touch) a bar for its day and minutes. */
+function bindChartTip() {
+  const chart = $("stats-chart"), tip = $("stats-tip");
+  const show = (e) => {
+    const col = e.target.closest(".col");
+    chart.querySelectorAll(".col.hover").forEach((c) => c.classList.remove("hover"));
+    if (!col || !progress) { tip.hidden = true; return; }
+    col.classList.add("hover");
+    const d = progress.chart[Number(col.dataset.i)];
+    const day = new Date(`${d.date}T12:00`).toLocaleDateString("pl-PL", { weekday: "short", day: "numeric", month: "short" });
+    tip.textContent = `${day}: ${minutes(d.seconds)} min`;
+    tip.hidden = false;
+    const box = col.getBoundingClientRect();
+    tip.style.left = `${Math.min(window.innerWidth - tip.offsetWidth - 8, Math.max(8, box.left + box.width / 2 - tip.offsetWidth / 2))}px`;
+    tip.style.top = `${box.top + box.height - (col.firstChild.offsetHeight || 0) - tip.offsetHeight - 8}px`;
+  };
+  chart.addEventListener("pointermove", show);
+  chart.addEventListener("pointerdown", show);
+  chart.addEventListener("pointerleave", () => { tip.hidden = true; });
+}
+
+function renderContinue() {
+  const title = $("continue-title"), sub = $("continue-sub"), play = $("continue-play");
+  if (!song) {
+    title.textContent = "Nie wybrano utworu";
+    sub.textContent = "Wybierz coś z katalogu albo z ulubionych.";
+    play.textContent = "Wybierz z katalogu";
+    return;
+  }
+  const sel = song.selection;
+  title.textContent = song.title;
+  sub.textContent = [
+    sel ? (sel.start === sel.end ? `takt ${sel.start + 1}` : `takty ${sel.start + 1}–${sel.end + 1}`) : "cały utwór",
+    `${song.measures} t.`, metronome ? `${Math.round(metronome.bpm)} BPM` : null,
+  ].filter(Boolean).join(" · ");
+  play.textContent = "Graj dalej";
+}
+
+function fillGoalsForm() {
+  const g = progress ? progress.goals : {};
+  $("g-daily-on").checked = !!g.daily_minutes;
+  if (g.daily_minutes) $("g-daily").value = g.daily_minutes;
+  $("g-days-on").checked = !!g.weekly_days;
+  if (g.weekly_days) { $("g-days").value = g.weekly_days.days; $("g-days-min").value = g.weekly_days.min_minutes; }
+  $("g-week-on").checked = !!g.weekly_minutes;
+  if (g.weekly_minutes) $("g-week").value = g.weekly_minutes;
+}
+
+async function saveGoals(event) {
+  event.preventDefault();
+  const num = (id) => Number($(id).value);
+  const goals = {
+    daily_minutes: $("g-daily-on").checked ? num("g-daily") : null,
+    weekly_days: $("g-days-on").checked ? { days: num("g-days"), min_minutes: num("g-days-min") } : null,
+    weekly_minutes: $("g-week-on").checked ? num("g-week") : null,
+  };
+  try {
+    const res = await fetch("/api/goals", {
+      method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(goals),
+    });
+    if (!res.ok) throw new Error(res.status);
+  } catch (e) {
+    alert("Nie udało się zapisać celów. Sprawdź liczby i spróbuj jeszcze raz.");
+    return;
+  }
+  $("goals-form").hidden = true;
+  refreshHome();
+}
+
+function bindHome() {
+  ["home-open", "m-home", "st-all"].forEach((id) => $(id).addEventListener("click", showHome));
+  $("home-play").addEventListener("click", closeHome);
+  $("continue-play").addEventListener("click", () => (song ? closeHome() : openCatalog()));
+  $("home-catalog").addEventListener("click", openCatalog);
+  $("goals-edit").addEventListener("click", () => {
+    fillGoalsForm();
+    $("goals-form").hidden = !$("goals-form").hidden;
+  });
+  $("goals-cancel").addEventListener("click", () => { $("goals-form").hidden = true; });
+  $("goals-form").addEventListener("submit", saveGoals);
+  bindChartTip();
+  showHome();  // the app opens on the start screen
+}
+
+
 // --- connection -------------------------------------------------------------
+
+const CONN_TEXT = { true: "połączono", false: "brak połączenia", null: "—" };
 
 function setChip(id, ok, title) {
   const el = $(id);
   el.classList.toggle("on", ok === true);
   el.classList.toggle("off", ok === false);
   el.title = title || "";
+  const text = $(`${id}-text`);
+  if (text) text.textContent = ok === true && title ? title : CONN_TEXT[ok ?? null];
+  renderConnSummary();
+}
+
+/** The play screen shows one chip for all connections; the details live on the start screen. */
+function renderConnSummary() {
+  const ids = ["st-server", "st-bridge", "st-in", "st-out"];
+  const allOn = ids.every((id) => $(id).classList.contains("on"));
+  const anyOff = ids.some((id) => $(id).classList.contains("off"));
+  const chip = $("st-all");
+  chip.classList.toggle("on", allOn);
+  chip.classList.toggle("off", !allOn && anyOff);
+  chip.textContent = allOn ? "połączono" : "sprawdź połączenie";
 }
 
 function applyState(msg) {
@@ -1274,6 +1538,7 @@ function applyState(msg) {
   renderMetronome();
   songs = msg.songs;
   song = msg.song;
+  if (!$("home").hidden) renderContinue();
   renderSongList();
   renderSongMeta();
   const songChanged = (song ? song.id : null) !== loadedSongId;
@@ -1385,5 +1650,6 @@ bindTiles();
 bindCatalog();
 bindNoteNames();
 bindBatch();
+bindHome();
 renderBeatDots(4);
 connect();

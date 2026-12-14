@@ -37,6 +37,11 @@ async def lifespan(_app):
         server.close()
         if hub.batch_task and not hub.batch_task.done():
             hub.batch_task.cancel()  # a zip import must not hold up a reload or shutdown
+        if hub.activity:
+            try:
+                hub.activity.flush()  # the last few seconds of practice since the periodic save
+            except OSError:
+                log.exception("Saving practice time at shutdown failed")
 
 
 app = FastAPI(lifespan=lifespan)
@@ -132,6 +137,19 @@ async def _batch_changed(job, added_song):
 @app.get("/api/catalog")
 async def catalog():
     return listing(hub.catalog, store, hub.practice.history_path)
+
+
+@app.get("/api/progress")
+async def progress():
+    return hub.activity.summary()
+
+
+@app.put("/api/goals")
+async def set_goals(request: Request):
+    try:
+        return hub.activity.set_goals(await request.json())
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
 
 
 @app.put("/api/favorites/{item_id}")

@@ -10,15 +10,12 @@
 <body>
   <header>
     <div class="brand">
+      <button id="home-open" aria-label="Ekran startowy">⌂ Start</button>
       <h1>Pianoman</h1>
       <button id="catalog-open" class="primary">Katalog</button>
     </div>
-    <div class="status">
-      <span class="chip" id="st-server">serwer</span>
-      <span class="chip" id="st-bridge">RPi</span>
-      <span class="chip" id="st-in">klawiatura</span>
-      <span class="chip" id="st-out">syntezator</span>
-    </div>
+    <!-- one dot for all connections; the details are on the start screen -->
+    <button class="chip conn-chip" id="st-all" title="Połączenia">połączenie</button>
   </header>
 
   <!-- Phone layout: tiles on top, one-line score in the middle, compact keyboard at the bottom.
@@ -51,6 +48,7 @@
       <span id="m-status"></span>
       <button class="mini-clear" id="m-clear" hidden aria-label="Wyczyść zaznaczenie">✕ zaznaczenie</button>
       <button class="mini-clear" id="m-listen" aria-label="Posłuchaj">▶ posłuchaj</button>
+      <button class="mini-clear" id="m-home" aria-label="Ekran startowy">⌂ start</button>
       <span id="m-score"></span>
     </div>
   </nav>
@@ -147,6 +145,67 @@
       <div id="name-layer"></div>
       <div id="measure-layer"></div>
       <div class="empty" id="sheet-empty">Wybierz albo wgraj utwór (MusicXML).</div>
+    </div>
+  </section>
+
+  <!-- Start screen: plan and progress, continue, favourites, stats, connections. Shown first. -->
+  <section class="home" id="home">
+    <div class="home-head">
+      <h2>Pianoman</h2>
+      <button class="primary" id="home-play">Graj ▶</button>
+    </div>
+    <div class="home-body">
+      <article class="home-card home-plan">
+        <div class="card-head"><h3>Dziś</h3><button class="link" id="goals-edit">Ustaw cele</button></div>
+        <div class="plan-today"><span class="hero" id="plan-today">0</span><span id="plan-today-goal">min</span></div>
+        <div class="bar"><div class="bar-fill" id="plan-today-bar"></div></div>
+        <p class="plan-msg" id="plan-msg"></p>
+        <div class="week" id="plan-week"></div>
+        <ul class="plan-goals" id="plan-goals"></ul>
+        <form class="goals-form" id="goals-form" hidden>
+          <label><input type="checkbox" id="g-daily-on"> Codziennie <input type="number" id="g-daily" min="1" max="600" value="30"> min</label>
+          <label><input type="checkbox" id="g-days-on"> <input type="number" id="g-days" min="1" max="7" value="2"> dni w tygodniu, po co najmniej <input type="number" id="g-days-min" min="1" max="600" value="20"> min</label>
+          <label><input type="checkbox" id="g-week-on"> <input type="number" id="g-week" min="1" max="5000" value="120"> min w tygodniu</label>
+          <div class="goals-actions"><button type="submit" class="primary">Zapisz</button><button type="button" id="goals-cancel">Anuluj</button></div>
+        </form>
+      </article>
+
+      <article class="home-card home-continue">
+        <div class="card-head"><h3>Graj dalej</h3></div>
+        <p class="continue-title" id="continue-title">—</p>
+        <p class="continue-sub" id="continue-sub"></p>
+        <div class="continue-actions">
+          <button class="primary" id="continue-play">Graj dalej</button>
+          <button id="home-catalog">Katalog utworów</button>
+        </div>
+      </article>
+
+      <article class="home-card">
+        <div class="card-head"><h3>Połączenia</h3></div>
+        <ul class="conn-list">
+          <li><span class="chip" id="st-server">serwer</span><span class="muted" id="st-server-text"></span></li>
+          <li><span class="chip" id="st-bridge">RPi</span><span class="muted" id="st-bridge-text"></span></li>
+          <li><span class="chip" id="st-in">klawiatura</span><span class="muted" id="st-in-text"></span></li>
+          <li><span class="chip" id="st-out">syntezator</span><span class="muted" id="st-out-text"></span></li>
+        </ul>
+      </article>
+
+      <article class="home-card home-wide">
+        <div class="card-head"><h3>Ulubione</h3></div>
+        <div class="cat-grid" id="home-favorites"></div>
+        <div class="card-head"><h3>Co dalej</h3></div>
+        <div class="cat-grid" id="home-next"></div>
+      </article>
+
+      <article class="home-card home-wide">
+        <div class="card-head"><h3>Statystyki</h3><span class="muted" id="stats-total"></span></div>
+        <div class="chart" id="stats-chart" role="img"></div>
+        <div class="chart-axis" id="stats-axis"></div>
+        <div class="chart-tip" id="stats-tip" hidden></div>
+        <h4>Najlepsze wyniki</h4>
+        <ol class="best-list" id="stats-best"></ol>
+      </article>
+
     </div>
   </section>
 

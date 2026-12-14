@@ -4,6 +4,7 @@ import json
 import logging
 import math
 
+from .activity import ActivityLog
 from .exercise import HANDS
 from .playback import build as build_playback
 from .practice import Practice, validate_settings
@@ -51,6 +52,7 @@ class Hub:
         self.metronome = {"running": False, "bpm": 80, "beats": 4, "volume": 90}
         history = store.dir.parent / "history.jsonl" if store else None
         self.practice = Practice(self, history)
+        self.activity = ActivityLog(store.dir.parent / "activity.json") if store else None
         self.play_run = 0
         self.batch = None       # the latest zip import, shown to browsers that join later
         self.batch_task = None
@@ -143,6 +145,14 @@ class Hub:
                 await self.broadcast(update)
             if updates and self.practice.active and not self.practice.timed and self.practice.exercise.finished:
                 await self.broadcast(self.snapshot())  # a wait run ends on a key press, not on a timer
+        if kind == "note_on" and self.activity:
+            self._count_practice_time()
+
+    def _count_practice_time(self):
+        try:
+            self.activity.note_played()
+        except Exception:  # e.g. a full disk: losing minutes must not drop the keyboard
+            log.exception("Recording practice time failed")
 
     async def _send_bridge(self, command):
         if not self.bridge_writer:

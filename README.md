@@ -44,6 +44,11 @@ The UI is in Polish.
 - **Metronome played by the Pi's own synth:** the clicks and your notes share one clock, so the
   timing scores are not affected by network delay. The tempo and time signature can be taken from
   the score.
+- **Start screen and practice goals:** the app opens on a start screen with today's practice
+  minutes, the week, a streak and a 28-day chart. Time counts while you play the keyboard (a
+  pause over 2 minutes ends a session). Goals can be minutes a day, days a week (with a minimum
+  per day) and minutes a week; the screen says how much is left. It also has "continue",
+  favourites, suggestions, best results and the connection status.
 - **Synced across devices:** the laptop and phone show the same song, selection and metronome.
 - **Phone layout:** control tiles at the top, the score on one line that scrolls to the bar you
   are playing, and a compact keyboard at the bottom. Everything fits on one screen.
